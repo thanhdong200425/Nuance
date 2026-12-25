@@ -1,0 +1,12 @@
+# Copy to .dev.vars for local Wrangler dev (never commit .dev.vars)
+# Generate with: openssl rand -base64 32
+PERSONAL_API_TOKEN="replace-with-random-secret"
+
+# Primary AI (Google AI Pro $10/mo credit via Google AI Studio)
+GEMINI_API_KEY=""
+
+# Optional alternate AI provider (set AI_PROVIDER=claude or APPLY_AI_PROVIDER=claude)
+ANTHROPIC_API_KEY=""
+
+# Google Cloud Text-to-Speech API key (uses the same Google Cloud billing / credit)
+GOOGLE_TTS_API_KEY=""

@@ -1,0 +1,22 @@
+name = "nuance-api"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nuance-db"
+database_id = "REPLACE_WITH_D1_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "AUDIO_BUCKET"
+bucket_name = "nuance-audio"
+
+[vars]
+AI_PROVIDER = "gemini"
+APPLY_AI_PROVIDER = "gemini"
+GEMINI_MODEL = "gemini-2.5-flash"
+CLAUDE_MODEL = "claude-haiku-4-5"
+TTS_PROVIDER = "google_cloud"
+TTS_VOICE_US = "en-US-Chirp3-HD-Achernar"
+TTS_VOICE_UK = "en-GB-Chirp3-HD-Achernar"

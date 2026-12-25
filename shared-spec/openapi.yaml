@@ -1,0 +1,574 @@
+openapi: 3.1.0
+info:
+  title: Nuance API
+  version: 1.0.0
+  description: |
+    Personal context-first English vocabulary lookup, AI Apply grading, cached TTS,
+    and offline-first FSRS sync API powering the Nuance macOS (SwiftUI) and Android
+    (Jetpack Compose) apps.
+servers:
+  - url: http://localhost:8787
+    description: Local Wrangler dev server
+  - url: https://nuance-api.example.workers.dev
+    description: Cloudflare Workers production deployment
+
+security:
+  - PersonalBearerAuth: []
+
+paths:
+  /v1/health:
+    get:
+      summary: Health check
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /v1/lookup:
+    post:
+      summary: Smart 2-way contextual lookup
+      description: |
+        Accepts a Vietnamese concept, a Vietnamese communication situation, or an English
+        word/phrase and automatically classifies the query into vi_concept, vi_situation,
+        or en_explain with nuanced recommendations.
+      operationId: lookupExpression
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LookupRequest"
+      responses:
+        "200":
+          description: Contextual lookup results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LookupResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/apply/evaluate:
+    post:
+      summary: Evaluate a user sentence in Apply mode
+      operationId: evaluateApplySentence
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApplyEvaluateRequest"
+      responses:
+        "200":
+          description: Structured AI coaching feedback
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApplyEvaluateResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/tts:
+    post:
+      summary: Synthesize or retrieve cached pronunciation audio
+      operationId: synthesizeTts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TtsRequest"
+      responses:
+        "200":
+          description: Audio cache metadata and download URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TtsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /v1/audio/{key}:
+    get:
+      summary: Stream cached MP3 audio from Cloudflare R2
+      operationId: getAudioFile
+      parameters:
+        - name: key
+          in: path
+          required: true
+          description: URL-encoded R2 audio key (e.g. tts/us/<sha256>.mp3)
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Immutable MP3 audio stream
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: public, max-age=31536000, immutable
+          content:
+            audio/mpeg:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Audio key not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /v1/sync:
+    post:
+      summary: Offline-first bidirectional FSRS delta sync
+      description: |
+        Applies last-write-wins merges for cards and fsrsStates by updatedAt,
+        appends reviewLogs idempotently, and returns all server records changed
+        after lastSyncAt.
+      operationId: syncData
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SyncRequest"
+      responses:
+        "200":
+          description: Merged server deltas since lastSyncAt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SyncResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  securitySchemes:
+    PersonalBearerAuth:
+      type: http
+      scheme: bearer
+      description: Single-user personal token stored in macOS Keychain & Android Keystore.
+
+  responses:
+    BadRequest:
+      description: Invalid request payload
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    Unauthorized:
+      description: Missing or invalid bearer token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, service, aiProvider, applyAiProvider, ttsProvider, timestamp]
+      properties:
+        status:
+          type: string
+          const: ok
+        service:
+          type: string
+          example: nuance-api
+        aiProvider:
+          type: string
+          enum: [gemini, claude]
+        applyAiProvider:
+          type: string
+          enum: [gemini, claude]
+        ttsProvider:
+          type: string
+          example: google_cloud
+        timestamp:
+          type: string
+          format: date-time
+
+    Accent:
+      type: string
+      enum: [us, uk]
+
+    LookupMode:
+      type: string
+      enum: [vi_concept, vi_situation, en_explain]
+
+    LookupRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+          minLength: 1
+          maxLength: 500
+          example: sự tiện lợi trong tiếng anh là gì
+        preferredAccent:
+          $ref: "#/components/schemas/Accent"
+
+    LookupCandidate:
+      type: object
+      required:
+        - term
+        - ipa
+        - partOfSpeech
+        - register
+        - nuanceVi
+        - exampleEn
+        - exampleVi
+        - clozePrompt
+        - cueVi
+        - suggestedTags
+      properties:
+        term:
+          type: string
+          example: hassle-free
+        ipa:
+          type: string
+          example: /ˈhæs.əl friː/
+        partOfSpeech:
+          type: string
+          example: adj
+        register:
+          type: string
+          example: Tự nhiên / Gọn nhẹ
+        nuanceVi:
+          type: string
+        exampleEn:
+          type: string
+        exampleVi:
+          type: string
+        clozePrompt:
+          type: string
+          example: It's a ______ setup that takes under two minutes.
+        cueVi:
+          type: string
+        suggestedTags:
+          type: array
+          items:
+            type: string
+          example: [Casual, Work]
+
+    SituationSentence:
+      type: object
+      required: [tone, sentenceEn, sentenceVi, highlightedPhrases]
+      properties:
+        tone:
+          type: string
+          enum: [casual, work, concise]
+        sentenceEn:
+          type: string
+        sentenceVi:
+          type: string
+        highlightedPhrases:
+          type: array
+          items:
+            type: string
+
+    LookupResponse:
+      type: object
+      required: [id, query, mode, candidates, comparisonNoteVi, createdAt]
+      properties:
+        id:
+          type: string
+        query:
+          type: string
+        mode:
+          $ref: "#/components/schemas/LookupMode"
+        candidates:
+          type: array
+          items:
+            $ref: "#/components/schemas/LookupCandidate"
+        situationSentences:
+          type: array
+          items:
+            $ref: "#/components/schemas/SituationSentence"
+        comparisonNoteVi:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ApplyEvaluateRequest:
+      type: object
+      required: [term, contextPromptVi, userSentence]
+      properties:
+        cardId:
+          type: string
+        term:
+          type: string
+          example: come in handy
+        contextPromptVi:
+          type: string
+        userSentence:
+          type: string
+          minLength: 1
+          maxLength: 500
+
+    ApplyEvaluateResponse:
+      type: object
+      required:
+        - score
+        - verdict
+        - diffBefore
+        - diffAfter
+        - explanationVi
+        - polishedEn
+        - recommendedRating
+      properties:
+        score:
+          type: number
+          minimum: 0
+          maximum: 10
+          example: 6.5
+        verdict:
+          type: string
+          example: Hiểu ý, chưa tự nhiên
+        diffBefore:
+          type: string
+        diffAfter:
+          type: string
+        explanationVi:
+          type: string
+        polishedEn:
+          type: string
+        recommendedRating:
+          type: integer
+          enum: [1, 2, 3, 4]
+
+    TtsRequest:
+      type: object
+      required: [text, accent]
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 300
+        accent:
+          $ref: "#/components/schemas/Accent"
+
+    TtsResponse:
+      type: object
+      required: [audioKey, audioUrl, cached, contentType]
+      properties:
+        audioKey:
+          type: string
+        audioUrl:
+          type: string
+        cached:
+          type: boolean
+        contentType:
+          type: string
+          example: audio/mpeg
+
+    CardRecord:
+      type: object
+      required:
+        - id
+        - term
+        - ipa
+        - partOfSpeech
+        - register
+        - nuanceVi
+        - exampleEn
+        - exampleVi
+        - clozePrompt
+        - cueVi
+        - tags
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        term:
+          type: string
+        ipa:
+          type: string
+        partOfSpeech:
+          type: string
+        register:
+          type: string
+        nuanceVi:
+          type: string
+        exampleEn:
+          type: string
+        exampleVi:
+          type: string
+        clozePrompt:
+          type: string
+        cueVi:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        audioUsKey:
+          type: string
+          nullable: true
+        audioUkKey:
+          type: string
+          nullable: true
+        sourceQuery:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        deletedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    FsrsStateRecord:
+      type: object
+      required:
+        - cardId
+        - dueAt
+        - stability
+        - difficulty
+        - elapsedDays
+        - scheduledDays
+        - reps
+        - lapses
+        - state
+        - updatedAt
+      properties:
+        cardId:
+          type: string
+        dueAt:
+          type: string
+          format: date-time
+        stability:
+          type: number
+        difficulty:
+          type: number
+        elapsedDays:
+          type: integer
+        scheduledDays:
+          type: integer
+        reps:
+          type: integer
+        lapses:
+          type: integer
+        state:
+          type: integer
+          description: 0=New, 1=Learning, 2=Review, 3=Relearning
+          enum: [0, 1, 2, 3]
+        lastReviewAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+
+    ReviewLogRecord:
+      type: object
+      required: [id, cardId, mode, rating, reviewedAt]
+      properties:
+        id:
+          type: string
+        cardId:
+          type: string
+        mode:
+          type: string
+          enum: [recall, cloze, apply]
+        rating:
+          type: integer
+          enum: [1, 2, 3, 4]
+        userSentence:
+          type: string
+          nullable: true
+        aiFeedbackJson:
+          type: string
+          nullable: true
+        reviewedAt:
+          type: string
+          format: date-time
+
+    SyncRequest:
+      type: object
+      required: [upsertedCards, upsertedFsrsStates, newReviewLogs]
+      properties:
+        lastSyncAt:
+          type: string
+          format: date-time
+          nullable: true
+        upsertedCards:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardRecord"
+        upsertedFsrsStates:
+          type: array
+          items:
+            $ref: "#/components/schemas/FsrsStateRecord"
+        newReviewLogs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReviewLogRecord"
+
+    SyncResponse:
+      type: object
+      required: [serverTime, cards, fsrsStates, reviewLogs]
+      properties:
+        serverTime:
+          type: string
+          format: date-time
+        cards:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardRecord"
+        fsrsStates:
+          type: array
+          items:
+            $ref: "#/components/schemas/FsrsStateRecord"
+        reviewLogs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReviewLogRecord"
+
+    ApiError:
+      type: object
+      required: [error, message]
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true

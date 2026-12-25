@@ -1,0 +1,29 @@
+# OS & Editors
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+*.xcuserstate
+DerivedData/
+
+# Backend (Node / Cloudflare Workers)
+node_modules/
+backend/dist/
+backend/.wrangler/
+backend/.dev.vars
+*.log
+
+# macOS (SwiftPM)
+macos/.build/
+macos/.swiftpm/
+
+# Android (Gradle)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+*.jks
+*.keystore
