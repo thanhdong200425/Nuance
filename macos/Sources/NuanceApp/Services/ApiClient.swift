@@ -41,8 +41,8 @@ actor NuanceApiClient {
         self.bearerToken = bearerToken
     }
 
-    func health() async throws -> HealthResponse {
-        try await get(path: "/v1/health", authorized: false)
+    func health(baseURLOverride: URL? = nil) async throws -> HealthResponse {
+        try await get(path: "/v1/health", authorized: false, baseURLOverride: baseURLOverride)
     }
 
     func lookup(query: String, preferredAccent: NuanceAccent = .us) async throws -> LookupResponse {
@@ -94,8 +94,12 @@ actor NuanceApiClient {
         }
     }
 
-    private func get<Output: Decodable & Sendable>(path: String, authorized: Bool) async throws -> Output {
-        let url = try resolve(path)
+    private func get<Output: Decodable & Sendable>(
+        path: String,
+        authorized: Bool,
+        baseURLOverride: URL? = nil
+    ) async throws -> Output {
+        let url = try resolve(path, baseURL: baseURLOverride ?? self.baseURL)
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         if authorized {
@@ -118,24 +122,8 @@ actor NuanceApiClient {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     }
 
-    private func resolve(_ path: String) throws -> URL {
-        if let absolute = URL(string: path), absolute.scheme != nil {
-            return absolute
-        }
-        guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
-            throw NuanceApiError.invalidURL
-        }
-        if path.hasPrefix("/") {
-            if let queryIndex = path.firstIndex(of: "?") {
-                components.path = String(path[..<queryIndex])
-                components.query = String(path[path.index(after: queryIndex)...])
-            } else {
-                components.path = path
-            }
-        } else if let relative = URL(string: path, relativeTo: baseURL) {
-            return relative
-        }
-        guard let url = components.url else {
+    private func resolve(_ path: String, baseURL: URL? = nil) throws -> URL {
+        guard let url = NuanceURLResolver.resolve(path: path, relativeTo: baseURL ?? self.baseURL) else {
             throw NuanceApiError.invalidURL
         }
         return url

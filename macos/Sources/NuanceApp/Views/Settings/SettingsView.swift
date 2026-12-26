@@ -7,42 +7,57 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var session = session
         Form {
-            Section("Daily rhythm") {
-                Stepper("Up to \(session.settings.dailyCardCap) cards / day", value: $session.settings.dailyCardCap, in: 1...50)
-                DatePicker(
-                    "Reminder",
-                    selection: reminderDateBinding,
-                    displayedComponents: .hourAndMinute
+            Section("Nhịp ôn tập nhẹ nhàng") {
+                Stepper(
+                    "Tối đa \(session.settings.dailyCardCap) thẻ / ngày",
+                    value: $session.settings.dailyCardCap,
+                    in: 1...50
                 )
-                Text("Default 07:00 AM. No streak pressure — just a quiet nudge.")
+                Toggle("Nhắc ôn mỗi ngày", isOn: $session.settings.reminderEnabled)
+                if session.settings.reminderEnabled {
+                    DatePicker(
+                        "Giờ nhắc",
+                        selection: reminderDateBinding,
+                        displayedComponents: .hourAndMinute
+                    )
+                }
+                Text("Mặc định 07:00 AM. Chỉ nhắc lịch sự khi còn thẻ đến hạn — không làm streak áp lực.")
                     .font(WarmEditorialTheme.bodyFont(size: 12))
                     .foregroundStyle(WarmEditorialTheme.muted)
             }
 
-            Section("Backend") {
+            Section("Kết nối Backend (Cloudflare Workers)") {
                 TextField("API Base URL", text: $session.settings.baseURLString)
                 SecureField("Personal Bearer Token", text: $session.tokenDraft)
-                Text(session.hasStoredToken ? "Token is stored in the macOS Keychain." : "Token is saved to the Keychain, never UserDefaults.")
-                    .font(WarmEditorialTheme.bodyFont(size: 12))
-                    .foregroundStyle(WarmEditorialTheme.muted)
-                Picker("Accent", selection: $session.settings.preferredAccent) {
-                    Text("US").tag(NuanceAccent.us)
-                    Text("UK").tag(NuanceAccent.uk)
+                HStack {
+                    Text(session.hasStoredToken
+                        ? "Token đang được lưu an toàn trong macOS Keychain."
+                        : "Token được lưu trong macOS Keychain, không lưu vào UserDefaults.")
+                        .font(WarmEditorialTheme.bodyFont(size: 12))
+                        .foregroundStyle(WarmEditorialTheme.muted)
+                    Spacer()
+                    if session.hasStoredToken {
+                        Button("Xóa token", role: .destructive) {
+                            Task { await session.clearToken() }
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
                 HStack {
-                    Button("Save settings") {
+                    Button("Lưu cấu hình") {
                         Task {
                             await session.persistSettings(tokenInput: session.tokenDraft)
                         }
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(WarmEditorialTheme.accent)
-                    Button("Test connection") {
+                    Button("Kiểm tra kết nối") {
                         Task { await session.testConnection() }
                     }
-                    Button("Sync now") {
+                    Button("Đồng bộ ngay") {
                         Task { await session.syncIfPossible() }
                     }
+                    .disabled(session.isSyncing || !session.hasStoredToken)
                 }
                 if let health = session.healthMessage {
                     Text(health)
@@ -56,16 +71,42 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Global hotkey") {
+            Section("Phát âm & Giao diện") {
+                Picker("Giọng đọc mặc định", selection: $session.settings.preferredAccent) {
+                    Text("US · Elara").tag(NuanceAccent.us)
+                    Text("UK · Eldrin").tag(NuanceAccent.uk)
+                }
+                Picker("Chế độ màu", selection: $session.settings.themeMode) {
+                    ForEach(AppThemeMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            Section("Phím tắt toàn cục") {
                 HotkeyRecorderView(binding: $session.settings.hotkey)
-                Text("Summon the floating lookup panel from anywhere. Default ⌘⇧Space.")
-                    .font(WarmEditorialTheme.bodyFont(size: 12))
-                    .foregroundStyle(WarmEditorialTheme.muted)
+                if let hotkeyError = session.hotkeyError {
+                    Text(hotkeyError)
+                        .font(WarmEditorialTheme.bodyFont(size: 12))
+                        .foregroundStyle(WarmEditorialTheme.accent)
+                } else {
+                    Text("Gọi nhanh ô tra cứu nổi từ mọi ứng dụng. Mặc định ⌘⇧Space.")
+                        .font(WarmEditorialTheme.bodyFont(size: 12))
+                        .foregroundStyle(WarmEditorialTheme.muted)
+                }
             }
         }
         .formStyle(.grouped)
         .padding()
         .background(WarmEditorialTheme.background)
+        .onChange(of: session.settings.dailyCardCap) { _, _ in session.applyPreferences() }
+        .onChange(of: session.settings.reminderEnabled) { _, _ in session.applyPreferences() }
+        .onChange(of: session.settings.reminderHour) { _, _ in session.applyPreferences() }
+        .onChange(of: session.settings.reminderMinute) { _, _ in session.applyPreferences() }
+        .onChange(of: session.settings.preferredAccent) { _, _ in session.applyPreferences() }
+        .onChange(of: session.settings.themeMode) { _, _ in session.applyPreferences() }
+        .onChange(of: session.settings.hotkey) { _, _ in session.applyPreferences() }
     }
 
     private var reminderDateBinding: Binding<Date> {

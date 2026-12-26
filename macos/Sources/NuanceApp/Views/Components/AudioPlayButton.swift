@@ -1,40 +1,46 @@
+import NuanceCore
 import SwiftUI
 
 struct AudioPlayButton: View {
     let text: String
+    var accent: NuanceAccent? = nil
+    var cardId: String? = nil
+
     @Environment(AppSession.self) private var session
 
     var body: some View {
+        let resolvedAccent = accent ?? session.settings.preferredAccent
+        let key = AudioPlaybackStatus.key(text: text, accent: resolvedAccent)
+        let isLoading = session.audioStatus.loadingKey == key
+        let isPlaying = session.audioStatus.playingKey == key
+        let isFailed = session.audioStatus.failedKey == key
+        let accentLabel = resolvedAccent.rawValue.uppercased()
+
         Button {
-            Task { await session.playAudio(text) }
+            Task { await session.playAudio(text, accent: resolvedAccent, cardId: cardId) }
         } label: {
-            HStack(spacing: 6) {
-                switch session.audioState {
-                case .loading:
+            HStack(spacing: 5) {
+                if isLoading {
                     ProgressView()
-                        .controlSize(.small)
-                case .playing:
-                    Image(systemName: "speaker.wave.2.fill")
-                case .failed:
+                        .controlSize(.mini)
+                } else if isPlaying {
+                    Image(systemName: "waveform")
+                } else if isFailed {
                     Image(systemName: "speaker.slash")
-                case .idle:
+                } else {
                     Image(systemName: "speaker.wave.2")
                 }
-                Text(label)
-                    .font(WarmEditorialTheme.bodyFont(size: 12, weight: .medium))
+                Text(accentLabel)
+                    .font(WarmEditorialTheme.bodyFont(size: 11, weight: .semibold))
             }
-            .foregroundStyle(WarmEditorialTheme.accent)
+            .foregroundStyle(isPlaying ? WarmEditorialTheme.accent : WarmEditorialTheme.ink)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(isPlaying ? WarmEditorialTheme.accent.opacity(0.14) : WarmEditorialTheme.surfaceSecondary)
+            .clipShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help("Play pronunciation")
-    }
-
-    private var label: String {
-        switch session.audioState {
-        case .loading: return "Loading"
-        case .playing: return "Playing"
-        case .failed: return "Retry"
-        case .idle: return "Listen"
-        }
+        .disabled(isLoading)
+        .help(isPlaying ? "Dừng phát âm \(accentLabel)" : "Nghe phát âm \(accentLabel)")
     }
 }

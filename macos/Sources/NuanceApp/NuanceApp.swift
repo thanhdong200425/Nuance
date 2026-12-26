@@ -7,9 +7,10 @@ struct NuanceApp: App {
     @State private var session = AppSession()
 
     var body: some Scene {
-        WindowGroup("Nuance") {
+        Window("Nuance", id: "nuance-main") {
             MainContentView()
                 .environment(session)
+                .preferredColorScheme(session.settings.themeMode.colorScheme)
                 .background(WindowAccessor())
                 .onAppear {
                     appDelegate.attach(session: session)
@@ -22,7 +23,8 @@ struct NuanceApp: App {
             SettingsView()
                 .environment(session)
                 .modelContainer(session.container)
-                .frame(minWidth: 520, minHeight: 480)
+                .preferredColorScheme(session.settings.themeMode.colorScheme)
+                .frame(minWidth: 540, minHeight: 540)
         }
     }
 }

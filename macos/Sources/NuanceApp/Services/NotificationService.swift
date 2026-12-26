@@ -18,18 +18,16 @@ enum NotificationService {
         }
     }
 
-    static func scheduleDailyReminder(hour: Int, minute: Int, dueCount: Int) async {
+    static func scheduleDailyReminder(enabled: Bool, hour: Int, minute: Int, dueCount: Int) async {
         guard isAvailable else { return }
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [reminderIdentifier])
 
+        guard enabled, dueCount > 0 else { return }
+
         let content = UNMutableNotificationContent()
         content.title = "Nuance"
-        if dueCount > 0 {
-            content.body = "A quiet moment for today’s phrases — \(dueCount) card\(dueCount == 1 ? "" : "s") ready when you are."
-        } else {
-            content.body = "A quiet moment for today’s phrases, whenever you have a minute."
-        }
+        content.body = "Bạn có \(dueCount) thẻ đến hạn ôn hôm nay — dành vài phút nhẹ nhàng nhé."
         content.sound = .default
 
         var components = DateComponents()

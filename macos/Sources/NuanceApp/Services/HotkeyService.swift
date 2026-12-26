@@ -6,17 +6,21 @@ import NuanceCore
 @MainActor
 final class HotkeyService {
     var onHotkey: (() -> Void)?
+    private(set) var lastStatus: OSStatus = noErr
 
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
 
-    func start(binding: HotkeyBinding) {
+    @discardableResult
+    func start(binding: HotkeyBinding) -> Bool {
         installHandlerIfNeeded()
-        register(binding)
+        return register(binding)
     }
 
-    func update(binding: HotkeyBinding) {
-        register(binding)
+    @discardableResult
+    func update(binding: HotkeyBinding) -> Bool {
+        installHandlerIfNeeded()
+        return register(binding)
     }
 
     func stop() {
@@ -48,7 +52,8 @@ final class HotkeyService {
         )
     }
 
-    private func register(_ binding: HotkeyBinding) {
+    @discardableResult
+    private func register(_ binding: HotkeyBinding) -> Bool {
         unregister()
         let hotKeyID = EventHotKeyID(signature: OSType(0x4E55414E), id: 1)
         var ref: EventHotKeyRef?
@@ -60,9 +65,12 @@ final class HotkeyService {
             0,
             &ref
         )
+        lastStatus = status
         if status == noErr {
             hotKeyRef = ref
+            return true
         }
+        return false
     }
 
     private func unregister() {

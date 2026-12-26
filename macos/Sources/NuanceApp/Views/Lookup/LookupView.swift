@@ -30,10 +30,19 @@ struct LookupView: View {
             .padding(28)
         }
         .onAppear {
-            if let query = session.pendingHandoffQuery {
-                session.pendingHandoffQuery = nil
-                Task { await session.performLookup(query: query) }
-            }
+            consumePendingQuery()
         }
+        .onChange(of: session.pendingHandoffQuery) { _, _ in
+            consumePendingQuery()
+        }
+    }
+
+    private func consumePendingQuery() {
+        guard let query = session.pendingHandoffQuery else { return }
+        session.pendingHandoffQuery = nil
+        if session.lookupResult?.query == query {
+            return
+        }
+        Task { await session.performLookup(query: query) }
     }
 }

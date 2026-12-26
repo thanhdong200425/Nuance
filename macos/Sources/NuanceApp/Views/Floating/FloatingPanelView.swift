@@ -2,6 +2,8 @@ import SwiftUI
 
 struct FloatingPanelView: View {
     @Environment(AppSession.self) private var session
+    @Environment(\.openWindow) private var openWindow
+    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         @Bindable var session = session
@@ -18,9 +20,10 @@ struct FloatingPanelView: View {
 
             SearchBar(
                 text: $session.queryText,
-                placeholder: "Look up a phrase…",
+                placeholder: "Tra nhanh cụm từ hoặc tình huống…",
                 hotkeyHint: nil,
-                isLoading: session.lookupPhase == .loading
+                isLoading: session.lookupPhase == .loading,
+                focusBinding: $isSearchFocused
             ) {
                 Task { await session.performLookup() }
             }
@@ -30,9 +33,15 @@ struct FloatingPanelView: View {
             }
 
             HStack {
+                Text("Nhấn Esc để đóng")
+                    .font(WarmEditorialTheme.bodyFont(size: 11))
+                    .foregroundStyle(WarmEditorialTheme.muted)
                 Spacer()
-                Button("Open in Nuance") {
-                    session.openMainWindow(tab: .lookup, query: session.queryText)
+                Button("Mở trong Nuance") {
+                    let query = session.queryText
+                    session.dismissFloatingPanel()
+                    openWindow(id: "nuance-main")
+                    session.openMainWindow(tab: .lookup, query: query)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(WarmEditorialTheme.accent)
@@ -40,6 +49,17 @@ struct FloatingPanelView: View {
         }
         .padding(18)
         .background(WarmEditorialTheme.background)
+        .preferredColorScheme(session.settings.themeMode.colorScheme)
         .frame(minWidth: 520, minHeight: 460)
+        .onAppear {
+            DispatchQueue.main.async {
+                isSearchFocused = true
+            }
+        }
+        .onChange(of: session.floatingPanelActivationCount) { _, _ in
+            DispatchQueue.main.async {
+                isSearchFocused = true
+            }
+        }
     }
 }

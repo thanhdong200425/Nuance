@@ -6,9 +6,23 @@ import SwiftData
 enum SyncService {
     static func sync(context: ModelContext, client: NuanceApiClient) async throws {
         let lastSyncAt = try currentSyncState(context: context).lastSyncAt
-        let cards = try context.fetch(FetchDescriptor<CardEntity>()).filter(\.needsSync).map { $0.asRecord() }
-        let states = try context.fetch(FetchDescriptor<FsrsStateEntity>()).filter(\.needsSync).map { $0.asRecord() }
-        let logs = try context.fetch(FetchDescriptor<ReviewLogEntity>()).filter { !$0.synced }.map { $0.asRecord() }
+        let dirtyCards = try context.fetch(FetchDescriptor<CardEntity>()).filter(\.needsSync)
+        let uploadedCardVersions = Dictionary(
+            dirtyCards.map { ($0.id, $0.updatedAt) },
+            uniquingKeysWith: { max($0, $1) }
+        )
+        let cards = dirtyCards.map { $0.asRecord() }
+
+        let dirtyStates = try context.fetch(FetchDescriptor<FsrsStateEntity>()).filter(\.needsSync)
+        let uploadedStateVersions = Dictionary(
+            dirtyStates.map { ($0.cardId, $0.updatedAt) },
+            uniquingKeysWith: { max($0, $1) }
+        )
+        let states = dirtyStates.map { $0.asRecord() }
+
+        let dirtyLogs = try context.fetch(FetchDescriptor<ReviewLogEntity>()).filter { !$0.synced }
+        let uploadedLogIDs = Set(dirtyLogs.map(\.id))
+        let logs = dirtyLogs.map { $0.asRecord() }
 
         let response = try await client.sync(
             SyncRequest(
@@ -22,21 +36,16 @@ enum SyncService {
         try merge(response: response, context: context)
 
         for card in try context.fetch(FetchDescriptor<CardEntity>()) where card.needsSync {
-            if let remote = response.cards.first(where: { $0.id == card.id }), remote.updatedAt >= card.updatedAt {
-                card.needsSync = false
-            } else if lastSyncAt == nil || card.updatedAt <= response.serverTime {
+            if let uploadedAt = uploadedCardVersions[card.id], card.updatedAt <= uploadedAt {
                 card.needsSync = false
             }
         }
         for state in try context.fetch(FetchDescriptor<FsrsStateEntity>()) where state.needsSync {
-            if let remote = response.fsrsStates.first(where: { $0.cardId == state.cardId }), remote.updatedAt >= state.updatedAt {
-                state.needsSync = false
-            } else {
+            if let uploadedAt = uploadedStateVersions[state.cardId], state.updatedAt <= uploadedAt {
                 state.needsSync = false
             }
         }
-        let uploadedIDs = Set(logs.map(\.id))
-        for log in try context.fetch(FetchDescriptor<ReviewLogEntity>()) where uploadedIDs.contains(log.id) {
+        for log in try context.fetch(FetchDescriptor<ReviewLogEntity>()) where uploadedLogIDs.contains(log.id) {
             log.synced = true
         }
 
@@ -46,7 +55,10 @@ enum SyncService {
     }
 
     private static func merge(response: SyncResponse, context: ModelContext) throws {
-        let localCards = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<CardEntity>()).map { ($0.id, $0) })
+        let localCards = Dictionary(
+            try context.fetch(FetchDescriptor<CardEntity>()).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         for record in response.cards {
             if let local = localCards[record.id] {
                 if record.updatedAt > local.updatedAt {
@@ -77,7 +89,10 @@ enum SyncService {
             }
         }
 
-        let localStates = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<FsrsStateEntity>()).map { ($0.cardId, $0) })
+        let localStates = Dictionary(
+            try context.fetch(FetchDescriptor<FsrsStateEntity>()).map { ($0.cardId, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         for record in response.fsrsStates {
             if let local = localStates[record.cardId] {
                 if record.updatedAt > local.updatedAt {

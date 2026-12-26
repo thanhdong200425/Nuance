@@ -11,7 +11,7 @@ struct LookupResultsView: View {
         case .loading:
             VStack(spacing: 10) {
                 ProgressView()
-                Text("Listening for nuance…")
+                Text("Đang phân tích sắc thái…")
                     .font(WarmEditorialTheme.bodyFont(size: 13))
                     .foregroundStyle(WarmEditorialTheme.muted)
             }
@@ -32,10 +32,10 @@ struct LookupResultsView: View {
     private var emptyState: some View {
         EditorialCard {
             VStack(alignment: .leading, spacing: 6) {
-                Text("One search bar, three directions")
+                Text("Một ô tìm kiếm, ba chiều tra cứu")
                     .font(WarmEditorialTheme.headwordFont(size: 18))
                     .foregroundStyle(WarmEditorialTheme.ink)
-                Text("Ask a Vietnamese concept, describe a situation, or paste an English phrase you just met.")
+                Text("Hỏi khái niệm tiếng Việt, mô tả tình huống giao tiếp, hoặc dán cụm từ tiếng Anh vừa bắt gặp.")
                     .font(WarmEditorialTheme.bodyFont(size: 13))
                     .foregroundStyle(WarmEditorialTheme.muted)
             }
@@ -55,6 +55,19 @@ struct LookupResultsView: View {
                 }
             }
 
+            if !result.comparisonNoteVi.isEmpty {
+                EditorialCard {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("SO SÁNH SẮC THÁI")
+                            .font(WarmEditorialTheme.bodyFont(size: 11, weight: .semibold))
+                            .foregroundStyle(WarmEditorialTheme.accent)
+                        Text(result.comparisonNoteVi)
+                            .font(WarmEditorialTheme.bodyFont(size: 13))
+                            .foregroundStyle(WarmEditorialTheme.ink)
+                    }
+                }
+            }
+
             ForEach(result.candidates) { candidate in
                 CandidateCardView(
                     candidate: candidate,
@@ -62,27 +75,14 @@ struct LookupResultsView: View {
                     onSave: { session.saveCandidate(candidate) }
                 )
             }
-
-            if !result.comparisonNoteVi.isEmpty {
-                EditorialCard {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Nuance comparison")
-                            .font(WarmEditorialTheme.bodyFont(size: 12, weight: .semibold))
-                            .foregroundStyle(WarmEditorialTheme.muted)
-                        Text(result.comparisonNoteVi)
-                            .font(WarmEditorialTheme.bodyFont(size: 13))
-                            .foregroundStyle(WarmEditorialTheme.ink)
-                    }
-                }
-            }
         }
     }
 
     private func modeLabel(_ mode: LookupMode) -> String {
         switch mode {
-        case .viConcept: return "Vietnamese concept → English alternatives"
-        case .viSituation: return "Situation → natural English"
-        case .enExplain: return "English phrase → deep explanation"
+        case .viConcept: return "KHÁI NIỆM VIỆT → ANH"
+        case .viSituation: return "TÌNH HUỐNG GIAO TIẾP"
+        case .enExplain: return "GIẢI THÍCH CỤM ANH"
         }
     }
 }

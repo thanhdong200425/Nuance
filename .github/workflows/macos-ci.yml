@@ -2,7 +2,13 @@ name: macos-ci
 
 on:
   push:
+    paths:
+      - "macos/**"
+      - ".github/workflows/macos-ci.yml"
   pull_request:
+    paths:
+      - "macos/**"
+      - ".github/workflows/macos-ci.yml"
 
 jobs:
   build-and-test:

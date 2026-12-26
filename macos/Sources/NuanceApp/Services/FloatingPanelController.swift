@@ -1,6 +1,14 @@
 import AppKit
 import SwiftUI
 
+private final class NuanceFloatingPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+
+    override func cancelOperation(_ sender: Any?) {
+        orderOut(nil)
+    }
+}
+
 @MainActor
 final class FloatingPanelController: NSObject, NSWindowDelegate {
     weak var session: AppSession?
@@ -20,6 +28,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         panel.center()
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        session?.floatingPanelActivationCount += 1
     }
 
     func hide() {
@@ -27,14 +36,15 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     }
 
     private func makePanel() -> NSPanel {
-        let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 520),
+        let panel = NuanceFloatingPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 540),
             styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-        panel.title = "Nuance Lookup"
+        panel.title = "Tra nhanh Nuance"
         panel.isFloatingPanel = true
+        panel.isReleasedWhenClosed = false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = true

@@ -175,4 +175,21 @@ struct DTOCodingTests {
         #expect(health.status == "ok")
         #expect(health.ttsProvider == "elevenlabs")
     }
+
+    @Test func urlResolverPreservesPreEncodedAudioPath() throws {
+        let baseURL = try #require(URL(string: "https://nuance-api.thanhdong200425.workers.dev"))
+        let audioURL = try #require(
+            NuanceURLResolver.resolve(path: "/v1/audio/tts%2Fus%2Fabc.mp3", relativeTo: baseURL)
+        )
+        #expect(audioURL.absoluteString == "https://nuance-api.thanhdong200425.workers.dev/v1/audio/tts%2Fus%2Fabc.mp3")
+        #expect(!audioURL.absoluteString.contains("%252F"))
+
+        let healthURL = try #require(NuanceURLResolver.resolve(path: "/v1/health", relativeTo: baseURL))
+        #expect(healthURL.absoluteString == "https://nuance-api.thanhdong200425.workers.dev/v1/health")
+
+        let absoluteURL = try #require(
+            NuanceURLResolver.resolve(path: "https://cdn.example.com/a%2Fb.mp3", relativeTo: baseURL)
+        )
+        #expect(absoluteURL.absoluteString == "https://cdn.example.com/a%2Fb.mp3")
+    }
 }

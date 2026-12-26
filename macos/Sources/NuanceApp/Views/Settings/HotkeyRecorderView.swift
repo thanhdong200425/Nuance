@@ -8,17 +8,17 @@ struct HotkeyRecorderView: View {
 
     var body: some View {
         HStack {
-            Text(isRecording ? "Press a shortcut…" : binding.display)
+            Text(isRecording ? "Nhấn tổ hợp phím…" : binding.display)
                 .font(WarmEditorialTheme.monoFont(size: 13))
                 .foregroundStyle(WarmEditorialTheme.ink)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(WarmEditorialTheme.surfaceSecondary)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            Button(isRecording ? "Cancel" : "Change") {
+            Button(isRecording ? "Hủy" : "Đổi") {
                 isRecording.toggle()
             }
-            Button("Reset") {
+            Button("Mặc định") {
                 binding = .default
                 isRecording = false
             }

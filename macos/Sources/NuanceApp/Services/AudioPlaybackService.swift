@@ -2,19 +2,26 @@ import AVFoundation
 import Foundation
 import NuanceCore
 
-enum AudioPlaybackState: Equatable {
-    case idle
-    case loading
-    case playing
-    case failed(String)
+struct AudioPlaybackStatus: Equatable, Sendable {
+    var loadingKey: String?
+    var playingKey: String?
+    var failedKey: String?
+    var errorMessage: String?
+
+    static let idle = AudioPlaybackStatus()
+
+    static func key(text: String, accent: NuanceAccent) -> String {
+        "\(accent.rawValue)::\(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
 }
 
 @MainActor
 final class AudioPlaybackService: NSObject, AVAudioPlayerDelegate {
-    private(set) var state: AudioPlaybackState = .idle
-    var onStateChange: ((AudioPlaybackState) -> Void)?
+    private(set) var status: AudioPlaybackStatus = .idle
+    var onStatusChange: ((AudioPlaybackStatus) -> Void)?
 
     private var player: AVAudioPlayer?
+    private var playbackGeneration = 0
     private let cacheDirectory: URL
 
     override init() {
@@ -25,29 +32,50 @@ final class AudioPlaybackService: NSObject, AVAudioPlayerDelegate {
         try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
     }
 
-    func play(text: String, accent: NuanceAccent, client: NuanceApiClient) async {
+    @discardableResult
+    func play(text: String, accent: NuanceAccent, client: NuanceApiClient) async -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        setState(.loading)
+        guard !trimmed.isEmpty else { return nil }
+        let key = AudioPlaybackStatus.key(text: trimmed, accent: accent)
+
+        if status.playingKey == key {
+            stop()
+            return nil
+        }
+
+        playbackGeneration += 1
+        let generation = playbackGeneration
+        player?.stop()
+        player = nil
+        setStatus(AudioPlaybackStatus(loadingKey: key))
+
         do {
             let tts = try await client.fetchTts(text: trimmed, accent: accent)
+            guard generation == playbackGeneration else { return nil }
             let data = try await cachedAudio(for: tts, client: client)
-            try play(data: data)
+            guard generation == playbackGeneration else { return nil }
+            try play(data: data, key: key)
+            return tts.audioKey
         } catch {
-            setState(.failed(error.localizedDescription))
+            if generation == playbackGeneration {
+                setStatus(AudioPlaybackStatus(failedKey: key, errorMessage: error.localizedDescription))
+            }
+            return nil
         }
     }
 
     func stop() {
+        playbackGeneration += 1
         player?.stop()
         player = nil
-        setState(.idle)
+        setStatus(.idle)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
+            guard self.player === player else { return }
             self.player = nil
-            self.setState(.idle)
+            self.setStatus(.idle)
         }
     }
 
@@ -67,18 +95,18 @@ final class AudioPlaybackService: NSObject, AVAudioPlayerDelegate {
         return cacheDirectory.appendingPathComponent(safe)
     }
 
-    private func play(data: Data) throws {
+    private func play(data: Data, key: String) throws {
         player?.stop()
-        let player = try AVAudioPlayer(data: data)
-        player.delegate = self
-        player.prepareToPlay()
-        player.play()
-        self.player = player
-        setState(.playing)
+        let newPlayer = try AVAudioPlayer(data: data)
+        newPlayer.delegate = self
+        newPlayer.prepareToPlay()
+        newPlayer.play()
+        self.player = newPlayer
+        setStatus(AudioPlaybackStatus(playingKey: key))
     }
 
-    private func setState(_ state: AudioPlaybackState) {
-        self.state = state
-        onStateChange?(state)
+    private func setStatus(_ newStatus: AudioPlaybackStatus) {
+        self.status = newStatus
+        onStatusChange?(newStatus)
     }
 }

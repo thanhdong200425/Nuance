@@ -9,13 +9,12 @@ struct CandidateCardView: View {
     var body: some View {
         EditorialCard {
             VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(candidate.term)
-                        .font(WarmEditorialTheme.headwordFont(size: 24))
+                        .font(WarmEditorialTheme.headwordFont(size: 23))
                         .foregroundStyle(WarmEditorialTheme.ink)
                     Spacer()
-                    AudioPlayButton(text: candidate.term)
-                    Button(saved ? "Saved" : "Save") {
+                    Button(saved ? "Đã lưu" : "Lưu") {
                         onSave()
                     }
                     .buttonStyle(.borderedProminent)
@@ -23,18 +22,25 @@ struct CandidateCardView: View {
                     .disabled(saved)
                 }
 
-                Text("\(candidate.ipa) · \(candidate.partOfSpeech) · \(candidate.register)")
-                    .font(WarmEditorialTheme.monoFont(size: 12))
-                    .foregroundStyle(WarmEditorialTheme.muted)
+                HStack(spacing: 8) {
+                    Text("\(candidate.ipa) · \(candidate.partOfSpeech) · \(candidate.register)")
+                        .font(WarmEditorialTheme.bodyFont(size: 12))
+                        .foregroundStyle(WarmEditorialTheme.muted)
+                        .lineLimit(2)
+                    Spacer()
+                    AudioPlayButton(text: candidate.term, accent: .us)
+                    AudioPlayButton(text: candidate.term, accent: .uk)
+                }
 
                 Text(candidate.nuanceVi)
                     .font(WarmEditorialTheme.bodyFont(size: 13))
                     .foregroundStyle(WarmEditorialTheme.ink)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .top) {
-                        Text(candidate.exampleEn)
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("“\(candidate.exampleEn)”")
                             .font(WarmEditorialTheme.headwordFont(size: 15, weight: .regular))
+                            .italic()
                             .foregroundStyle(WarmEditorialTheme.ink)
                         Spacer()
                         AudioPlayButton(text: candidate.exampleEn)
@@ -43,10 +49,15 @@ struct CandidateCardView: View {
                         .font(WarmEditorialTheme.bodyFont(size: 12))
                         .foregroundStyle(WarmEditorialTheme.muted)
                 }
+                .padding(10)
+                .background(WarmEditorialTheme.backgroundSubtle)
+                .clipShape(RoundedRectangle(cornerRadius: WarmEditorialTheme.controlCornerRadius))
 
-                HStack(spacing: 6) {
-                    ForEach(candidate.suggestedTags, id: \.self) { tag in
-                        TagChip(text: tag, emphasized: saved)
+                if !candidate.suggestedTags.isEmpty {
+                    FlowTagLayout {
+                        ForEach(candidate.suggestedTags, id: \.self) { tag in
+                            TagChip(text: tag, emphasized: saved)
+                        }
                     }
                 }
             }
