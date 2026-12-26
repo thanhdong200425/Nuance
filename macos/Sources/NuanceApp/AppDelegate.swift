@@ -11,6 +11,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        // Nuance.app gets its icon from Info.plist. Only `swift run` needs the PNG.
+        // `Bundle.module` stops the app when the resource bundle is missing, so do not use it in Nuance.app.
+        if Bundle.main.object(forInfoDictionaryKey: "CFBundleIconFile") == nil,
+           let iconURL = Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
+           let iconImage = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = iconImage
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

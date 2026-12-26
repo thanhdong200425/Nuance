@@ -18,7 +18,10 @@ let package = Package(
         .executableTarget(
             name: "NuanceApp",
             dependencies: ["NuanceCore"],
-            path: "Sources/NuanceApp"
+            path: "Sources/NuanceApp",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .testTarget(
             name: "NuanceCoreTests",

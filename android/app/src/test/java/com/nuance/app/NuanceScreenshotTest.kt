@@ -560,6 +560,161 @@ class NuanceScreenshotTest {
         }
     }
 
+    @Test
+    fun capture09SplashAndBrandLight() = capture(
+        file = "09_splash_brand_light.png",
+        darkTheme = false,
+    ) {
+        BrandShowcase(darkTheme = false)
+    }
+
+    @Test
+    fun capture10SplashAndBrandDark() = capture(
+        file = "10_splash_brand_dark.png",
+        darkTheme = true,
+    ) {
+        BrandShowcase(darkTheme = true)
+    }
+
+    @Composable
+    private fun BrandShowcase(darkTheme: Boolean) {
+        val bgColor = if (darkTheme) Color(0xFF181715) else Color(0xFFFAF8F4)
+        val surfaceColor = if (darkTheme) Color(0xFF22201D) else Color(0xFFFFFFFF)
+        val outlineColor = if (darkTheme) Color(0xFF35312C) else Color(0xFFE5DDD0)
+        val inkColor = if (darkTheme) Color(0xFFF5F2EB) else Color(0xFF1C1917)
+        val mutedColor = if (darkTheme) Color(0xFFA8A095) else Color(0xFF6B645C)
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bgColor)
+                .padding(horizontal = 24.dp, vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = if (darkTheme) "Splash Screen · Dark (#181715)" else "Splash Screen · Light (#FAF8F4)",
+                style = MaterialTheme.typography.labelLarge,
+                color = mutedColor,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                DrawablePreview(
+                    resId = R.drawable.ic_splash_icon,
+                    darkTheme = darkTheme,
+                    modifier = Modifier.height(220.dp),
+                )
+            }
+            DrawablePreview(
+                resId = R.drawable.ic_splash_branding,
+                darkTheme = darkTheme,
+                modifier = Modifier
+                    .height(64.dp)
+                    .padding(bottom = 16.dp),
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                color = surfaceColor,
+                border = androidx.compose.foundation.BorderStroke(1.dp, outlineColor),
+            ) {
+                androidx.compose.foundation.layout.Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceAround,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BrandAssetTile(R.mipmap.ic_launcher, "Square", darkTheme, inkColor, mutedColor)
+                    BrandAssetTile(R.mipmap.ic_launcher_round, "Round", darkTheme, inkColor, mutedColor)
+                    BrandAssetTile(
+                        resId = R.drawable.ic_launcher_monochrome,
+                        label = "Mono",
+                        darkTheme = darkTheme,
+                        inkColor = inkColor,
+                        mutedColor = mutedColor,
+                        tint = if (darkTheme) android.graphics.Color.parseColor("#F5F2EB") else android.graphics.Color.parseColor("#1C1917"),
+                    )
+                    BrandAssetTile(
+                        resId = R.drawable.ic_nuance_notif,
+                        label = "24dp Notif",
+                        darkTheme = darkTheme,
+                        inkColor = inkColor,
+                        mutedColor = mutedColor,
+                        iconHeightDp = 28,
+                        tint = if (darkTheme) android.graphics.Color.parseColor("#F5F2EB") else android.graphics.Color.parseColor("#1C1917"),
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun BrandAssetTile(
+        resId: Int,
+        label: String,
+        darkTheme: Boolean,
+        inkColor: Color,
+        mutedColor: Color,
+        iconHeightDp: Int = 56,
+        tint: Int? = null,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier.height(60.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                DrawablePreview(
+                    resId = resId,
+                    darkTheme = darkTheme,
+                    tint = tint,
+                    modifier = Modifier.height(iconHeightDp.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = mutedColor,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+
+    @Composable
+    private fun DrawablePreview(
+        resId: Int,
+        darkTheme: Boolean,
+        modifier: Modifier = Modifier,
+        tint: Int? = null,
+    ) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            modifier = modifier,
+            factory = { ctx ->
+                val cfg = android.content.res.Configuration(ctx.resources.configuration).apply {
+                    uiMode = (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                        if (darkTheme) {
+                            android.content.res.Configuration.UI_MODE_NIGHT_YES
+                        } else {
+                            android.content.res.Configuration.UI_MODE_NIGHT_NO
+                        }
+                }
+                val themedCtx = ctx.createConfigurationContext(cfg)
+                android.widget.ImageView(themedCtx).apply {
+                    scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    adjustViewBounds = true
+                    val drawable = androidx.core.content.ContextCompat.getDrawable(themedCtx, resId)?.mutate()
+                    if (tint != null && drawable != null) {
+                        drawable.setTint(tint)
+                    }
+                    setImageDrawable(drawable)
+                }
+            },
+        )
+    }
+
     private fun capture(
         file: String,
         darkTheme: Boolean,

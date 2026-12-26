@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +45,7 @@ import com.nuance.app.data.model.LookupResponse
 import com.nuance.app.ui.components.ComparisonCallout
 import com.nuance.app.ui.components.LookupCandidateCard
 import com.nuance.app.ui.components.ModeBadge
+import com.nuance.app.ui.components.NuanceMotion
 import com.nuance.app.ui.theme.NuanceTheme
 import kotlinx.coroutines.launch
 
@@ -150,6 +153,12 @@ private fun ProcessTextModalHost(
     }
 }
 
+private data class SheetBodyState(
+    val isLoading: Boolean,
+    val error: String?,
+    val result: LookupResponse?,
+)
+
 @Composable
 fun ProcessTextSheetContent(
     selectedText: String,
@@ -168,6 +177,7 @@ fun ProcessTextSheetContent(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            .animateContentSize(animationSpec = NuanceMotion.ExpandSpring)
             .padding(horizontal = 20.dp)
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -194,57 +204,66 @@ fun ProcessTextSheetContent(
             color = MaterialTheme.colorScheme.onBackground,
         )
 
-        when {
-            isLoading -> {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = "Đang phân tích sắc thái & ví dụ…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
+        AnimatedContent(
+            targetState = SheetBodyState(isLoading = isLoading, error = error, result = result),
+            contentKey = { Triple(it.isLoading, it.error, it.result?.id) },
+            transitionSpec = { NuanceMotion.contentStateTransition() },
+            label = "processTextBody",
+        ) { body ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when {
+                    body.isLoading -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "Đang phân tích sắc thái & ví dụ…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
                     }
-                }
-            }
 
-            error != null -> {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                ) {
-                    Text(
-                        text = error,
-                        modifier = Modifier.padding(14.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-            }
+                    body.error != null -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                        ) {
+                            Text(
+                                text = body.error,
+                                modifier = Modifier.padding(14.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
 
-            result != null -> {
-                ComparisonCallout(noteVi = result.comparisonNoteVi)
-                result.candidates.forEach { candidate ->
-                    LookupCandidateCard(
-                        candidate = candidate,
-                        isSaved = candidate.term.trim().lowercase() in savedTerms,
-                        audioState = audioState,
-                        onSave = { onSaveCandidate(candidate) },
-                        onPlayAudio = onPlayAudio,
-                    )
+                    body.result != null -> {
+                        ComparisonCallout(noteVi = body.result.comparisonNoteVi)
+                        body.result.candidates.forEach { candidate ->
+                            LookupCandidateCard(
+                                candidate = candidate,
+                                isSaved = candidate.term.trim().lowercase() in savedTerms,
+                                audioState = audioState,
+                                onSave = { onSaveCandidate(candidate) },
+                                onPlayAudio = onPlayAudio,
+                            )
+                        }
+                    }
                 }
             }
         }

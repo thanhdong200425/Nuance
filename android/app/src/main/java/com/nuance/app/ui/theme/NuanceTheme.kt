@@ -1,11 +1,14 @@
 package com.nuance.app.ui.theme
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -15,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.nuance.app.R
 import com.nuance.app.data.model.ThemeMode
+import com.nuance.app.ui.components.NuanceMotion
 
 object NuanceFonts {
     val EditorialSerif = FontFamily(
@@ -197,10 +201,61 @@ fun NuanceTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
+    val targetScheme = if (darkTheme) DarkColors else LightColors
+    val animatedScheme = targetScheme.animateNuanceColors()
+
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = animatedScheme,
         typography = NuanceTypography,
         content = content,
+    )
+}
+
+@Composable
+private fun ColorScheme.animateNuanceColors(): ColorScheme {
+    val spec = NuanceMotion.ColorSpec
+    val animPrimary by animateColorAsState(primary, spec, label = "themePrimary")
+    val animOnPrimary by animateColorAsState(onPrimary, spec, label = "themeOnPrimary")
+    val animPrimaryContainer by animateColorAsState(primaryContainer, spec, label = "themePrimaryContainer")
+    val animOnPrimaryContainer by animateColorAsState(onPrimaryContainer, spec, label = "themeOnPrimaryContainer")
+    val animSecondary by animateColorAsState(secondary, spec, label = "themeSecondary")
+    val animOnSecondary by animateColorAsState(onSecondary, spec, label = "themeOnSecondary")
+    val animSecondaryContainer by animateColorAsState(secondaryContainer, spec, label = "themeSecondaryContainer")
+    val animOnSecondaryContainer by animateColorAsState(onSecondaryContainer, spec, label = "themeOnSecondaryContainer")
+    val animBackground by animateColorAsState(background, spec, label = "themeBackground")
+    val animOnBackground by animateColorAsState(onBackground, spec, label = "themeOnBackground")
+    val animSurface by animateColorAsState(surface, spec, label = "themeSurface")
+    val animOnSurface by animateColorAsState(onSurface, spec, label = "themeOnSurface")
+    val animSurfaceVariant by animateColorAsState(surfaceVariant, spec, label = "themeSurfaceVariant")
+    val animOnSurfaceVariant by animateColorAsState(onSurfaceVariant, spec, label = "themeOnSurfaceVariant")
+    val animOutline by animateColorAsState(outline, spec, label = "themeOutline")
+    val animOutlineVariant by animateColorAsState(outlineVariant, spec, label = "themeOutlineVariant")
+    val animError by animateColorAsState(error, spec, label = "themeError")
+    val animOnError by animateColorAsState(onError, spec, label = "themeOnError")
+    val animErrorContainer by animateColorAsState(errorContainer, spec, label = "themeErrorContainer")
+    val animOnErrorContainer by animateColorAsState(onErrorContainer, spec, label = "themeOnErrorContainer")
+
+    return copy(
+        primary = animPrimary,
+        onPrimary = animOnPrimary,
+        primaryContainer = animPrimaryContainer,
+        onPrimaryContainer = animOnPrimaryContainer,
+        secondary = animSecondary,
+        onSecondary = animOnSecondary,
+        secondaryContainer = animSecondaryContainer,
+        onSecondaryContainer = animOnSecondaryContainer,
+        background = animBackground,
+        onBackground = animOnBackground,
+        surface = animSurface,
+        onSurface = animOnSurface,
+        surfaceVariant = animSurfaceVariant,
+        onSurfaceVariant = animOnSurfaceVariant,
+        outline = animOutline,
+        outlineVariant = animOutlineVariant,
+        error = animError,
+        onError = animOnError,
+        errorContainer = animErrorContainer,
+        onErrorContainer = animOnErrorContainer,
     )
 }
 

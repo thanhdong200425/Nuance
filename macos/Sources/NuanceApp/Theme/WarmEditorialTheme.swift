@@ -3,7 +3,9 @@ import NuanceCore
 import SwiftUI
 
 enum WarmEditorialTheme {
-    static let background = adaptive(light: 0xFAF8F4, dark: 0x181715)
+    /// AppKit version of `background`, for the window itself.
+    static let nsBackground = NSColor(name: nil) { NSColor(hex: $0.isDark ? 0x181715 : 0xFAF8F4) }
+    static let background = Color(nsColor: nsBackground)
     static let surface = adaptive(light: 0xFFFFFF, dark: 0x25231F)
     /// Text fields, quiet buttons and tracks that sit on `background` or `surface`.
     static let sunk = adaptive(light: 0xF0EBE2, dark: 0x322F2A)

@@ -1,6 +1,15 @@
 package com.nuance.app.ui.screens
 
 import android.app.TimePickerDialog
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +23,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,12 +55,20 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.nuance.app.data.model.Accent
+import com.nuance.app.data.model.HealthResponse
 import com.nuance.app.data.model.ThemeMode
 import com.nuance.app.ui.SettingsUiState
 import com.nuance.app.ui.components.EditorialCard
+import com.nuance.app.ui.components.LiquidSegmentedControl
 import com.nuance.app.ui.components.NuanceIcon
 import com.nuance.app.ui.components.NuanceIcons
+import com.nuance.app.ui.components.NuanceMotion
 import java.util.Locale
+
+private data class HealthBannerState(
+    val result: HealthResponse?,
+    val error: String?,
+)
 
 @Composable
 fun SettingsScreen(
@@ -64,6 +83,7 @@ fun SettingsScreen(
     onAccentChange: (Accent) -> Unit,
     onThemeChange: (ThemeMode) -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val context = LocalContext.current
     val s = state.settings
@@ -74,11 +94,12 @@ fun SettingsScreen(
     val formattedTime = String.format(Locale.US, "%02d:%02d", s.reminderHour, s.reminderMinute)
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
+        item(key = "settings_header") {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = "Cài đặt",
@@ -94,7 +115,7 @@ fun SettingsScreen(
         }
 
         // Section 1: Backend Connection
-        item {
+        item(key = "settings_backend") {
             EditorialCard(contentPadding = PaddingValues(16.dp)) {
                 Text(
                     text = "KẾT NỐI BACKEND",
@@ -220,38 +241,61 @@ fun SettingsScreen(
                     }
                 }
 
-                val health = state.healthResult
-                if (health != null) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            NuanceIcon(
-                                iconRes = NuanceIcons.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.secondary,
-                            )
+                AnimatedContent(
+                    targetState = HealthBannerState(
+                        result = state.healthResult,
+                        error = state.healthError,
+                    ),
+                    contentKey = {
+                        when {
+                            it.result != null -> "ok:${it.result.timestamp}"
+                            it.error != null -> "err:${it.error}"
+                            else -> "none"
+                        }
+                    },
+                    transitionSpec = {
+                        (fadeIn(tween(200)) + expandVertically(NuanceMotion.ExpandSpring)) togetherWith
+                            (fadeOut(tween(130)) + shrinkVertically(NuanceMotion.CollapseSpring)) using
+                            SizeTransform(clip = false)
+                    },
+                    label = "settingsHealthBanner",
+                ) { banner ->
+                    when {
+                        banner.result != null -> {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    NuanceIcon(
+                                        iconRes = NuanceIcons.CheckCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                    )
+                                    Text(
+                                        text = "Hoạt động · AI: ${banner.result.aiProvider} · TTS: ${banner.result.ttsProvider}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+                        }
+
+                        banner.error != null -> {
                             Text(
-                                text = "Hoạt động · AI: ${health.aiProvider} · TTS: ${health.ttsProvider}",
+                                text = banner.error,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.error,
                             )
                         }
                     }
-                } else if (state.healthError != null) {
-                    Text(
-                        text = state.healthError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -305,7 +349,7 @@ fun SettingsScreen(
         }
 
         // Section 2: Review Rhythm
-        item {
+        item(key = "settings_rhythm") {
             EditorialCard(contentPadding = PaddingValues(16.dp)) {
                 Text(
                     text = "NHỊP ÔN TẬP NHẸ NHÀNG",
@@ -372,7 +416,11 @@ fun SettingsScreen(
                     )
                 }
 
-                if (s.reminderEnabled) {
+                AnimatedVisibility(
+                    visible = s.reminderEnabled,
+                    enter = NuanceMotion.expandEnter(),
+                    exit = NuanceMotion.collapseExit(),
+                ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -425,7 +473,7 @@ fun SettingsScreen(
         }
 
         // Section 3: Voice & Theme
-        item {
+        item(key = "settings_appearance") {
             EditorialCard(contentPadding = PaddingValues(16.dp)) {
                 Text(
                     text = "PHÁT ÂM & GIAO DIỆN",
@@ -438,22 +486,19 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Row(
+                LiquidSegmentedControl(
+                    items = listOf(Accent.US, Accent.UK),
+                    selectedItem = s.preferredAccent,
+                    onSelect = onAccentChange,
+                    labelOf = { accent ->
+                        if (accent == Accent.US) "US · Elara" else "UK · Eldrin"
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(
-                        Accent.US to "US · Elara",
-                        Accent.UK to "UK · Eldrin",
-                    ).forEach { (accent, label) ->
-                        ChoiceChipButton(
-                            label = label,
-                            selected = s.preferredAccent == accent,
-                            onClick = { onAccentChange(accent) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+                    trackShape = RoundedCornerShape(14.dp),
+                    thumbShape = RoundedCornerShape(10.dp),
+                    trackPadding = 4.dp,
+                    thumbBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -462,68 +507,26 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                Row(
+                LiquidSegmentedControl(
+                    items = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK),
+                    selectedItem = s.themeMode,
+                    onSelect = onThemeChange,
+                    labelOf = { mode ->
+                        when (mode) {
+                            ThemeMode.SYSTEM -> "Hệ thống"
+                            ThemeMode.LIGHT -> "Giấy ấm"
+                            ThemeMode.DARK -> "Than ấm"
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(
-                        ThemeMode.SYSTEM to "Hệ thống",
-                        ThemeMode.LIGHT to "Giấy ấm",
-                        ThemeMode.DARK to "Than ấm",
-                    ).forEach { (mode, label) ->
-                        ChoiceChipButton(
-                            label = label,
-                            selected = s.themeMode == mode,
-                            onClick = { onThemeChange(mode) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
+                    trackShape = RoundedCornerShape(14.dp),
+                    thumbShape = RoundedCornerShape(10.dp),
+                    trackPadding = 4.dp,
+                    thumbBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                )
             }
         }
 
-        item { Spacer(modifier = Modifier.height(4.dp)) }
-    }
-}
-
-@Composable
-private fun ChoiceChipButton(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.background
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outline
-            },
-        ),
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp, horizontal = 8.dp),
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
+        item(key = "settings_bottom_spacer") { Spacer(modifier = Modifier.height(4.dp)) }
     }
 }

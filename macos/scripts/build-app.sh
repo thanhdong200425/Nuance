@@ -14,6 +14,7 @@ app=".build/Nuance.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp scripts/Info.plist "$app/Contents/Info.plist"
+cp Assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 
 # SwiftPM in Xcode 27 writes the deployment target (15.0) as the SDK version of the binary.
 # macOS then treats the app as built for macOS 15 and turns Liquid Glass off.

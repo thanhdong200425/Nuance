@@ -1,8 +1,23 @@
 package com.nuance.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,9 +41,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -50,10 +69,23 @@ fun EditorialCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(20.dp)
+    val clickModifier = if (onClick != null) {
+        val interactionSource = remember { MutableInteractionSource() }
+        Modifier
+            .pressScale(interactionSource = interactionSource, pressedScale = 0.985f)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+    } else {
+        Modifier
+    }
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clip(shape).clickable(onClick = onClick) else Modifier),
+            .then(clickModifier),
         shape = shape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -108,6 +140,8 @@ fun TagChip(tag: String, modifier: Modifier = Modifier) {
     }
 }
 
+private enum class AudioPillIconState { IDLE, LOADING, PLAYING }
+
 @Composable
 fun AccentAudioPill(
     accent: Accent,
@@ -116,53 +150,119 @@ fun AccentAudioPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberNuanceHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
     val key = AudioPlaybackState.keyFor(text, accent)
     val isLoading = audioState.loadingKey == key
     val isPlaying = audioState.playingKey == key
+    val iconState = when {
+        isLoading -> AudioPillIconState.LOADING
+        isPlaying -> AudioPillIconState.PLAYING
+        else -> AudioPillIconState.IDLE
+    }
     val label = if (accent == Accent.UK) "UK" else "US"
 
-    val bgColor = if (isPlaying) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant
-    }
-    val fgColor = if (isPlaying) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val border = if (isPlaying) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-    } else {
-        null
-    }
+    val bgColor by animateColorAsState(
+        targetValue = if (isPlaying) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        animationSpec = NuanceMotion.ColorSpec,
+        label = "audioPillBg",
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (isPlaying) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = NuanceMotion.ColorSpec,
+        label = "audioPillFg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isPlaying) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = NuanceMotion.ColorSpec,
+        label = "audioPillBorder",
+    )
 
     Surface(
         modifier = modifier
+            .pressScale(
+                interactionSource = interactionSource,
+                pressedScale = 0.94f,
+                enabled = !isLoading,
+            )
             .clip(RoundedCornerShape(999.dp))
-            .clickable(enabled = !isLoading, onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = !isLoading,
+                onClick = {
+                    haptics.boundaryTick()
+                    onClick()
+                },
+            ),
         shape = RoundedCornerShape(999.dp),
         color = bgColor,
-        border = border,
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp),
-                    strokeWidth = 1.6.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else {
-                NuanceIcon(
-                    iconRes = if (isPlaying) NuanceIcons.AudioPlaying else NuanceIcons.Volume,
-                    contentDescription = "Nghe giọng $label",
-                    modifier = Modifier.size(14.dp),
-                    tint = fgColor,
-                )
+            AnimatedContent(
+                targetState = iconState,
+                transitionSpec = {
+                    (fadeIn(tween(160)) + scaleIn(initialScale = 0.72f, animationSpec = tween(180))) togetherWith
+                        (fadeOut(tween(120)) + scaleOut(targetScale = 0.72f, animationSpec = tween(120))) using
+                        SizeTransform(clip = false)
+                },
+                label = "audioPillIcon",
+            ) { state ->
+                when (state) {
+                    AudioPillIconState.LOADING -> CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.6.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+
+                    AudioPillIconState.PLAYING -> {
+                        val pulseTransition = rememberInfiniteTransition(label = "audioPlayingPulse")
+                        val pulseScale by pulseTransition.animateFloat(
+                            initialValue = 1f,
+                            targetValue = 1.12f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 520),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                            label = "audioPulseScale",
+                        )
+                        NuanceIcon(
+                            iconRes = NuanceIcons.AudioPlaying,
+                            contentDescription = "Nghe giọng $label",
+                            modifier = Modifier
+                                .size(14.dp)
+                                .graphicsLayer {
+                                    scaleX = pulseScale
+                                    scaleY = pulseScale
+                                },
+                            tint = fgColor,
+                        )
+                    }
+
+                    AudioPillIconState.IDLE -> NuanceIcon(
+                        iconRes = NuanceIcons.Volume,
+                        contentDescription = "Nghe giọng $label",
+                        modifier = Modifier.size(14.dp),
+                        tint = fgColor,
+                    )
+                }
             }
             Text(
                 text = label,
@@ -180,46 +280,84 @@ fun SaveCandidateButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bgColor = if (isSaved) {
-        MaterialTheme.colorScheme.secondary
-    } else {
-        MaterialTheme.colorScheme.primaryContainer
-    }
-    val fgColor = if (isSaved) {
-        MaterialTheme.colorScheme.onSecondary
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
-    val border = if (isSaved) {
-        null
-    } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-    }
+    val haptics = rememberNuanceHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
+
+    val bgColor by animateColorAsState(
+        targetValue = if (isSaved) {
+            MaterialTheme.colorScheme.secondary
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        },
+        animationSpec = NuanceMotion.ColorSpec,
+        label = "saveBtnBg",
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (isSaved) {
+            MaterialTheme.colorScheme.onSecondary
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        animationSpec = NuanceMotion.ColorSpec,
+        label = "saveBtnFg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSaved) {
+            Color.Transparent
+        } else {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+        },
+        animationSpec = NuanceMotion.ColorSpec,
+        label = "saveBtnBorder",
+    )
 
     Surface(
         modifier = modifier
+            .pressScale(
+                interactionSource = interactionSource,
+                pressedScale = 0.94f,
+                enabled = !isSaved,
+            )
             .clip(RoundedCornerShape(999.dp))
-            .clickable(enabled = !isSaved, onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = !isSaved,
+                onClick = {
+                    haptics.softConfirm()
+                    onClick()
+                },
+            ),
         shape = RoundedCornerShape(999.dp),
         color = bgColor,
-        border = border,
+        border = BorderStroke(1.dp, borderColor),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            NuanceIcon(
-                iconRes = if (isSaved) NuanceIcons.Check else NuanceIcons.BookmarkPlus,
-                contentDescription = if (isSaved) "Đã lưu" else "Lưu thẻ",
-                modifier = Modifier.size(15.dp),
-                tint = fgColor,
-            )
-            Text(
-                text = if (isSaved) "Đã lưu" else "Lưu",
-                style = MaterialTheme.typography.labelLarge,
-                color = fgColor,
-            )
+        AnimatedContent(
+            targetState = isSaved,
+            transitionSpec = {
+                (fadeIn(tween(180)) + scaleIn(initialScale = 0.88f, animationSpec = tween(200))) togetherWith
+                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.88f, animationSpec = tween(120))) using
+                    SizeTransform(clip = false)
+            },
+            label = "saveBtnContent",
+        ) { saved ->
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                NuanceIcon(
+                    iconRes = if (saved) NuanceIcons.Check else NuanceIcons.BookmarkPlus,
+                    contentDescription = if (saved) "Đã lưu" else "Lưu thẻ",
+                    modifier = Modifier.size(15.dp),
+                    tint = fgColor,
+                )
+                Text(
+                    text = if (saved) "Đã lưu" else "Lưu",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = fgColor,
+                )
+            }
         }
     }
 }
