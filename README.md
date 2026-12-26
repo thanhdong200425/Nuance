@@ -71,6 +71,8 @@ swift run NuanceApp
 scripts/build-app.sh   # release build in .build/Nuance.app
 ```
 
+`build-app.sh` signs with your Apple Development certificate when the Mac has one. Then macOS does not ask for the Keychain password after each new build. Without a certificate it uses an ad-hoc signature.
+
 The app supports macOS 15 and builds with Xcode 16. Liquid Glass appears only when you build with Xcode 26 or newer and run on macOS 26 or newer.
 
 To test without your real cards and token, run a debug build with `NUANCE_STORE`, `NUANCE_API` and `NUANCE_TOKEN` (see `DebugOverrides.swift`).

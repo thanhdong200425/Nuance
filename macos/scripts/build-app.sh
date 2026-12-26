@@ -28,5 +28,11 @@ if [ "$config" = debug ]; then
   plutil -replace CFBundleDisplayName -string NuanceDev "$app/Contents/Info.plist"
 fi
 
-codesign --force --sign - "$app"
+# The Keychain remembers which app may read the token by its signature. An ad-hoc signature changes
+# with every build, so macOS asks for the password again. A certificate keeps the signature the same.
+# No certificate (CI, cloud agent): use an ad-hoc signature. NUANCE_SIGN_IDENTITY=- forces that.
+identity="${NUANCE_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
+  | awk '/"Apple Development:/ && !found { print $2; found = 1 }' || true)}"
+codesign --force --timestamp=none --sign "${identity:--}" "$app"
+[ "${identity:--}" = - ] && echo "Signed ad-hoc" || echo "Signed with a certificate"
 echo "Built macos/$app"
