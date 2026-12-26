@@ -9,11 +9,12 @@ struct HotkeyRecorderView: View {
     var body: some View {
         HStack {
             Text(isRecording ? "Nhấn tổ hợp phím…" : binding.display)
-                .font(WarmEditorialTheme.monoFont(size: 13))
+                .fixedSize()
+                .font(WarmEditorialTheme.bodyFont(size: 13, weight: .medium))
                 .foregroundStyle(WarmEditorialTheme.ink)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(WarmEditorialTheme.surfaceSecondary)
+                .background(WarmEditorialTheme.sunk)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             Button(isRecording ? "Hủy" : "Đổi") {
                 isRecording.toggle()

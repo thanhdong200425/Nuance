@@ -25,9 +25,10 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     func show() {
         let panel = panel ?? makePanel()
         self.panel = panel
-        panel.center()
+        place(panel)
+        // The panel takes the keyboard without activating Nuance (`.nonactivatingPanel`).
+        // Activating would also bring the main window to the front, over the app the user works in.
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
         session?.floatingPanelActivationCount += 1
     }
 
@@ -35,10 +36,21 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         panel?.orderOut(nil)
     }
 
+    /// Upper part of the screen that has the mouse, so the text the user is writing stays visible.
+    private func place(_ panel: NSPanel) {
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
+        let area = screen.visibleFrame
+        panel.setFrameOrigin(NSPoint(
+            x: area.midX - panel.frame.width / 2,
+            y: max(area.minY, area.maxY - area.height * 0.14 - panel.frame.height)
+        ))
+    }
+
     private func makePanel() -> NSPanel {
         let panel = NuanceFloatingPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 580, height: 540),
-            styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+            contentRect: NSRect(origin: .zero, size: FloatingPanelView.size),
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
@@ -48,7 +60,11 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.isMovableByWindowBackground = true
-        panel.titlebarAppearsTransparent = true
+        // The window is larger than the visible glass and fully transparent around it.
+        // The view draws its own shape and shadow, so the glass can grow with the results.
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
         panel.delegate = self
         panel.identifier = NSUserInterfaceItemIdentifier("nuance-floating")
         if let session {

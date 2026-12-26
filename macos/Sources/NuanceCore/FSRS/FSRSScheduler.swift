@@ -126,7 +126,7 @@ public struct FSRSScheduler: Sendable {
         var result: [FsrsRating: String] = [:]
         for rating in FsrsRating.allCases {
             let next = review(card, rating: rating, now: now)
-            result[rating] = Self.formatInterval(from: now, to: next.dueAt, scheduledDays: next.scheduledDays)
+            result[rating] = Self.formatInterval(from: now, to: next.dueAt)
         }
         return result
     }
@@ -198,12 +198,12 @@ public struct FSRSScheduler: Sendable {
         return max(0, calendar.dateComponents([.day], from: start, to: end).day ?? 0)
     }
 
-    public static func formatInterval(from now: Date, to due: Date, scheduledDays: Int) -> String {
-        if scheduledDays >= 1 {
-            return scheduledDays == 1 ? "1d" : "\(scheduledDays)d"
-        }
-        let minutes = max(1, Int((due.timeIntervalSince(now) / 60).rounded()))
-        return "\(minutes)m"
+    /// Vietnamese text for the time until a card is due, for example "10 phút" or "3 ngày".
+    public static func formatInterval(from now: Date, to due: Date) -> String {
+        let minutes = due.timeIntervalSince(now) / 60
+        if minutes < 60 { return "\(max(1, Int(minutes.rounded()))) phút" }
+        if minutes < 24 * 60 { return "\(Int((minutes / 60).rounded())) giờ" }
+        return "\(Int((minutes / (24 * 60)).rounded())) ngày"
     }
 
     private func scheduleNew(_ card: FsrsCard, rating: FsrsRating, now: Date) -> FsrsCard {

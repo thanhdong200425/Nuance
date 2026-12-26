@@ -3,45 +3,42 @@ import SwiftUI
 
 struct HighlightedText: View {
     let parts: [TextHighlight]
-    var font: Font = WarmEditorialTheme.bodyFont(size: 14)
-    var highlightColor: Color = WarmEditorialTheme.accent
+    var font: Font
+    var highlightColor: Color
 
     var body: some View {
         parts.reduce(Text("")) { partial, part in
             partial + Text(part.text)
                 .foregroundStyle(part.isHighlighted ? highlightColor : WarmEditorialTheme.ink)
-                .fontWeight(part.isHighlighted ? .semibold : .regular)
+                .fontWeight(part.isHighlighted ? .bold : .regular)
         }
         .font(font)
+        .fixedSize(horizontal: false, vertical: true)
     }
+}
 
-    static func phrases(_ phrases: [String], in sentence: String) -> [TextHighlight] {
-        var remaining = sentence
-        var parts: [TextHighlight] = []
-        let sorted = phrases
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .sorted { $0.count > $1.count }
+/// Lays a sentence out word by word, so a phrase can be a real view (a button or a blank).
+struct SentenceFlow<Phrase: View>: View {
+    let tokens: [SentenceToken]
+    var size: CGFloat
+    var weight: Font.Weight = .regular
+    @ViewBuilder var phrase: (SentenceToken) -> Phrase
 
-        while !remaining.isEmpty {
-            var earliest: Range<String.Index>?
-            for phrase in sorted {
-                if let range = remaining.range(of: phrase, options: [.caseInsensitive, .diacriticInsensitive]) {
-                    if earliest == nil || range.lowerBound < earliest!.lowerBound {
-                        earliest = range
+    var body: some View {
+        FlowLayout(spacing: size * 0.27, lineSpacing: size * 0.22) {
+            ForEach(tokens) { token in
+                if token.isPhrase {
+                    HStack(spacing: 1) {
+                        if !token.prefix.isEmpty { Text(token.prefix) }
+                        phrase(token)
+                        if !token.suffix.isEmpty { Text(token.suffix) }
                     }
+                } else {
+                    Text(token.text)
                 }
             }
-            guard let match = earliest else {
-                parts.append(TextHighlight(text: remaining, isHighlighted: false))
-                break
-            }
-            if match.lowerBound > remaining.startIndex {
-                parts.append(TextHighlight(text: String(remaining[..<match.lowerBound]), isHighlighted: false))
-            }
-            parts.append(TextHighlight(text: String(remaining[match]), isHighlighted: true))
-            remaining = String(remaining[match.upperBound...])
         }
-        return parts.isEmpty ? [TextHighlight(text: sentence, isHighlighted: false)] : parts
+        .font(WarmEditorialTheme.englishFont(size: size, weight: weight))
+        .foregroundStyle(WarmEditorialTheme.ink)
     }
 }

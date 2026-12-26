@@ -2,52 +2,55 @@ import SwiftUI
 
 struct SearchBar: View {
     @Binding var text: String
-    var placeholder: String
-    var hotkeyHint: String?
+    var hint: String?
     var isLoading: Bool
-    var focusBinding: FocusState<Bool>.Binding? = nil
+    var focus: FocusState<Bool>.Binding
     var onSubmit: () -> Void
 
+    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(WarmEditorialTheme.accent)
-            if let focusBinding {
-                TextField(placeholder, text: $text)
-                    .textFieldStyle(.plain)
-                    .font(WarmEditorialTheme.bodyFont(size: 15))
-                    .focused(focusBinding)
-                    .onSubmit(onSubmit)
-            } else {
-                TextField(placeholder, text: $text)
-                    .textFieldStyle(.plain)
-                    .font(WarmEditorialTheme.bodyFont(size: 15))
-                    .onSubmit(onSubmit)
-            }
-            if isLoading {
-                ProgressView()
-                    .controlSize(.small)
-            }
-            if let hotkeyHint {
-                Text(hotkeyHint)
-                    .font(WarmEditorialTheme.monoFont(size: 11))
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(WarmEditorialTheme.ink)
+            TextField("Tra cứu", text: $text, prompt: Text("Gõ tiếng Việt, một tình huống, hoặc cụm tiếng Anh"))
+                .textFieldStyle(.plain)
+                .labelsHidden()
+                .font(WarmEditorialTheme.bodyFont(size: 16.5))
+                .focused(focus)
+                .onSubmit(onSubmit)
+            if let hint {
+                Text(hint)
+                    .font(WarmEditorialTheme.bodyFont(size: 12.5))
                     .foregroundStyle(WarmEditorialTheme.muted)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(WarmEditorialTheme.surfaceSecondary)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .fixedSize()
             }
-            Button("Tra cứu", action: onSubmit)
-                .buttonStyle(.borderedProminent)
-                .tint(WarmEditorialTheme.accent)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isLoading)
+            Button(action: onSubmit) {
+                Group {
+                    if isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+                    }
+                }
+                .foregroundStyle(WarmEditorialTheme.background)
+                .frame(width: 38, height: 38)
+                .background(isLoading ? WarmEditorialTheme.sunk : WarmEditorialTheme.ink, in: Circle())
+                .contentShape(Circle())
+            }
+            .buttonStyle(PressableStyle())
+            .disabled(isEmpty || isLoading)
+            .opacity(isEmpty ? 0.4 : 1)
+            .accessibilityLabel("Tra cứu")
         }
-        .padding(14)
-        .background(WarmEditorialTheme.surface)
-        .overlay(
-            RoundedRectangle(cornerRadius: WarmEditorialTheme.cardCornerRadius)
-                .stroke(WarmEditorialTheme.border, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: WarmEditorialTheme.cardCornerRadius))
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .frame(height: 54)
+        .cardSurface(cornerRadius: 27)
+        .overlay {
+            Capsule()
+                .strokeBorder(WarmEditorialTheme.ink.opacity(focus.wrappedValue ? 0.4 : 0), lineWidth: 2)
+        }
     }
 }

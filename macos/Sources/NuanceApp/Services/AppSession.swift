@@ -16,13 +16,6 @@ enum ReviewPracticeMode: String, CaseIterable, Identifiable, Sendable {
     case apply
 
     var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .cloze: return "Ôn nhanh (Cloze)"
-        case .apply: return "Thực hành (Apply)"
-        }
-    }
 }
 
 @MainActor
@@ -32,6 +25,11 @@ final class AppSession {
     var queryText = ""
     var lookupPhase: LookupPhase = .idle
     var lookupResult: LookupResponse?
+    /// The open candidate. The main window and the floating panel share it.
+    var selectedCandidateID: String?
+    /// Terms of all active cards, in `LibraryStore.termKey` form. Stored here because SwiftUI
+    /// does not track a manual fetch, so a "saved" state read from the store would not refresh.
+    private(set) var savedTerms: Set<String> = []
     var audioStatus: AudioPlaybackStatus = .idle
     var settings: AppSettings
     var tokenDraft = ""
@@ -60,8 +58,11 @@ final class AppSession {
     var context: ModelContext { container.mainContext }
 
     init() {
-        let loadedSettings = SettingsStore.load()
-        let loadedToken = (try? KeychainStore.loadToken()) ?? ""
+        var loadedSettings = SettingsStore.load()
+        let overrides = DebugOverrides.current
+        if let baseURL = overrides?.baseURL { loadedSettings.baseURLString = baseURL }
+        // With overrides on, never read the real token: it must not reach a test server.
+        let loadedToken = overrides.map { $0.token } ?? (try? KeychainStore.loadToken()) ?? ""
         settings = loadedSettings
         lastRegisteredHotkey = loadedSettings.hotkey
         token = loadedToken
@@ -75,7 +76,11 @@ final class AppSession {
             SyncStateEntity.self
         ])
         do {
-            container = try ModelContainer(for: schema)
+            if let storeURL = overrides?.storeURL {
+                container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: storeURL))
+            } else {
+                container = try ModelContainer(for: schema)
+            }
         } catch {
             fatalError("Unable to create SwiftData container: \(error)")
         }
@@ -103,6 +108,7 @@ final class AppSession {
         do {
             let result = try await apiClient.lookup(query: text, preferredAccent: settings.preferredAccent)
             lookupResult = result
+            selectedCandidateID = result.candidates.first?.id
             lookupPhase = .loaded
         } catch {
             lookupPhase = .failed(error.localizedDescription)
@@ -162,7 +168,12 @@ final class AppSession {
     }
 
     func isSaved(_ candidate: LookupCandidate) -> Bool {
-        LibraryStore.isSaved(term: candidate.term, context: context)
+        savedTerms.contains(LibraryStore.termKey(candidate.term))
+    }
+
+    var selectedCandidate: LookupCandidate? {
+        guard let candidates = lookupResult?.candidates else { return nil }
+        return candidates.first { $0.id == selectedCandidateID } ?? candidates.first
     }
 
     func practiceCardInApply(cardId: String) {
@@ -180,6 +191,7 @@ final class AppSession {
                 states.map { ($0.cardId, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
+            savedTerms = Set(cards.filter { $0.deletedAt == nil }.map { LibraryStore.termKey($0.term) })
             let queueCards = cards.compactMap { card -> ReviewQueueCard? in
                 guard let state = stateByID[card.id] else { return nil }
                 return ReviewQueueCard(
@@ -296,7 +308,7 @@ final class AppSession {
         }
         do {
             let health = try await apiClient.health(baseURLOverride: url)
-            healthMessage = "Kết nối ổn · \(health.service) · AI: \(health.aiProvider) · TTS: \(health.ttsProvider)"
+            healthMessage = "Kết nối tốt. Tra cứu dùng \(health.aiProvider), giọng đọc dùng \(health.ttsProvider)."
         } catch {
             healthMessage = error.localizedDescription
         }

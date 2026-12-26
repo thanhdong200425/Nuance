@@ -3,103 +3,84 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppSession.self) private var session
+    @State private var showsConnection = false
 
     var body: some View {
         @Bindable var session = session
         Form {
-            Section("Nhịp ôn tập nhẹ nhàng") {
-                Stepper(
-                    "Tối đa \(session.settings.dailyCardCap) thẻ / ngày",
-                    value: $session.settings.dailyCardCap,
-                    in: 1...50
-                )
+            Section("Ôn tập") {
+                Stepper(value: $session.settings.dailyCardCap, in: 1...50) {
+                    LabeledContent("Số thẻ tối đa mỗi ngày", value: "\(session.settings.dailyCardCap)")
+                }
                 Toggle("Nhắc ôn mỗi ngày", isOn: $session.settings.reminderEnabled)
                 if session.settings.reminderEnabled {
-                    DatePicker(
-                        "Giờ nhắc",
-                        selection: reminderDateBinding,
-                        displayedComponents: .hourAndMinute
-                    )
-                }
-                Text("Mặc định 07:00 AM. Chỉ nhắc lịch sự khi còn thẻ đến hạn — không làm streak áp lực.")
-                    .font(WarmEditorialTheme.bodyFont(size: 12))
-                    .foregroundStyle(WarmEditorialTheme.muted)
-            }
-
-            Section("Kết nối Backend (Cloudflare Workers)") {
-                TextField("API Base URL", text: $session.settings.baseURLString)
-                SecureField("Personal Bearer Token", text: $session.tokenDraft)
-                HStack {
-                    Text(session.hasStoredToken
-                        ? "Token đang được lưu an toàn trong macOS Keychain."
-                        : "Token được lưu trong macOS Keychain, không lưu vào UserDefaults.")
-                        .font(WarmEditorialTheme.bodyFont(size: 12))
-                        .foregroundStyle(WarmEditorialTheme.muted)
-                    Spacer()
-                    if session.hasStoredToken {
-                        Button("Xóa token", role: .destructive) {
-                            Task { await session.clearToken() }
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-                HStack {
-                    Button("Lưu cấu hình") {
-                        Task {
-                            await session.persistSettings(tokenInput: session.tokenDraft)
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(WarmEditorialTheme.accent)
-                    Button("Kiểm tra kết nối") {
-                        Task { await session.testConnection() }
-                    }
-                    Button("Đồng bộ ngay") {
-                        Task { await session.syncIfPossible() }
-                    }
-                    .disabled(session.isSyncing || !session.hasStoredToken)
-                }
-                if let health = session.healthMessage {
-                    Text(health)
-                        .font(WarmEditorialTheme.bodyFont(size: 12))
-                        .foregroundStyle(WarmEditorialTheme.muted)
-                }
-                if let sync = session.syncMessage {
-                    Text(sync)
-                        .font(WarmEditorialTheme.bodyFont(size: 12))
-                        .foregroundStyle(WarmEditorialTheme.muted)
+                    DatePicker("Giờ nhắc", selection: reminderDateBinding, displayedComponents: .hourAndMinute)
+                    note("Chỉ nhắc khi còn thẻ đến hạn.")
                 }
             }
 
-            Section("Phát âm & Giao diện") {
-                Picker("Giọng đọc mặc định", selection: $session.settings.preferredAccent) {
-                    Text("US · Elara").tag(NuanceAccent.us)
-                    Text("UK · Eldrin").tag(NuanceAccent.uk)
+            Section("Giọng đọc và giao diện") {
+                Picker("Giọng đọc", selection: $session.settings.preferredAccent) {
+                    Text("Mỹ").tag(NuanceAccent.us)
+                    Text("Anh").tag(NuanceAccent.uk)
                 }
+                .pickerStyle(.segmented)
                 Picker("Chế độ màu", selection: $session.settings.themeMode) {
-                    ForEach(AppThemeMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
+                    ForEach(AppThemeMode.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
             }
 
-            Section("Phím tắt toàn cục") {
-                HotkeyRecorderView(binding: $session.settings.hotkey)
+            Section("Panel tra nhanh") {
+                LabeledContent("Phím tắt") { HotkeyRecorderView(binding: $session.settings.hotkey) }
                 if let hotkeyError = session.hotkeyError {
-                    Text(hotkeyError)
-                        .font(WarmEditorialTheme.bodyFont(size: 12))
-                        .foregroundStyle(WarmEditorialTheme.accent)
+                    note(hotkeyError, color: WarmEditorialTheme.accent)
                 } else {
-                    Text("Gọi nhanh ô tra cứu nổi từ mọi ứng dụng. Mặc định ⌘⇧Space.")
-                        .font(WarmEditorialTheme.bodyFont(size: 12))
-                        .foregroundStyle(WarmEditorialTheme.muted)
+                    note("Nhấn phím này ở bất kỳ app nào để tra từ.")
                 }
+            }
+
+            Section("Máy chủ") {
+                LabeledContent("Trạng thái") {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(session.hasStoredToken ? WarmEditorialTheme.saved : WarmEditorialTheme.accent)
+                            .frame(width: 9, height: 9)
+                        Text(statusText)
+                    }
+                }
+                DisclosureGroup("Địa chỉ và token", isExpanded: $showsConnection) {
+                    TextField("Địa chỉ API", text: $session.settings.baseURLString)
+                    SecureField("Personal Bearer Token", text: $session.tokenDraft)
+                    note("Token được lưu trong macOS Keychain.")
+                    HStack {
+                        Button("Lưu") {
+                            Task { await session.persistSettings(tokenInput: session.tokenDraft) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("Kiểm tra kết nối") {
+                            Task { await session.testConnection() }
+                        }
+                        Spacer()
+                        if session.hasStoredToken {
+                            Button("Xóa token", role: .destructive) {
+                                Task { await session.clearToken() }
+                            }
+                        }
+                    }
+                    if let health = session.healthMessage { note(health) }
+                }
+                Button("Đồng bộ ngay") {
+                    Task { await session.syncIfPossible() }
+                }
+                .disabled(session.isSyncing || !session.hasStoredToken)
             }
         }
         .formStyle(.grouped)
-        .padding()
+        .scrollContentBackground(.hidden)
         .background(WarmEditorialTheme.background)
+        .tint(WarmEditorialTheme.saved)
+        .onAppear { showsConnection = !session.hasStoredToken }
         .onChange(of: session.settings.dailyCardCap) { _, _ in session.applyPreferences() }
         .onChange(of: session.settings.reminderEnabled) { _, _ in session.applyPreferences() }
         .onChange(of: session.settings.reminderHour) { _, _ in session.applyPreferences() }
@@ -107,6 +88,19 @@ struct SettingsView: View {
         .onChange(of: session.settings.preferredAccent) { _, _ in session.applyPreferences() }
         .onChange(of: session.settings.themeMode) { _, _ in session.applyPreferences() }
         .onChange(of: session.settings.hotkey) { _, _ in session.applyPreferences() }
+    }
+
+    private var statusText: String {
+        if !session.hasStoredToken { return "Chưa có token" }
+        if session.isSyncing { return "Đang đồng bộ…" }
+        return session.syncMessage ?? "Chưa đồng bộ"
+    }
+
+    private func note(_ text: String, color: Color = WarmEditorialTheme.muted) -> some View {
+        Text(text)
+            .font(WarmEditorialTheme.bodyFont(size: 12.5))
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var reminderDateBinding: Binding<Date> {

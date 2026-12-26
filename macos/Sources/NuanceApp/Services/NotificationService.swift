@@ -6,7 +6,7 @@ enum NotificationService {
 
     /// `UNUserNotificationCenter.current()` aborts a SwiftPM executable that is not inside an app bundle.
     static var isAvailable: Bool {
-        Bundle.main.bundleIdentifier != nil
+        Bundle.main.bundleIdentifier != nil && DebugOverrides.current == nil
     }
 
     static func requestAuthorization() async -> Bool {

@@ -1,76 +1,58 @@
 import AppKit
+import NuanceCore
 import SwiftUI
 
 enum WarmEditorialTheme {
-    // Adaptive colors matching Warm Editorial & Native Craft tokens
-    static let background = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(hex: 0x181715)
-            : NSColor(hex: 0xFAF8F4)
-    })
-
-    static let backgroundSubtle = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(hex: 0x1F1D1A)
-            : NSColor(hex: 0xF2EEE6)
-    })
-
-    static let surface = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(hex: 0x22201D)
-            : NSColor(hex: 0xFFFFFF)
-    })
-
-    static let surfaceSecondary = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(hex: 0x2A2723)
-            : NSColor(hex: 0xF7F4EE)
-    })
-
-    static let ink = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(hex: 0xF5F2EB)
-            : NSColor(hex: 0x1C1917)
-    })
-
-    static let muted = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(hex: 0xA8A095)
-            : NSColor(hex: 0x6B645C)
-    })
-
-    static let accent = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(hex: 0xE07A52)
-            : NSColor(hex: 0xC25934)
-    })
-
-    static let saved = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(hex: 0x68B88E)
-            : NSColor(hex: 0x2F6F4E)
-    })
-
+    static let background = adaptive(light: 0xFAF8F4, dark: 0x181715)
+    static let surface = adaptive(light: 0xFFFFFF, dark: 0x25231F)
+    /// Text fields, quiet buttons and tracks that sit on `background` or `surface`.
+    static let sunk = adaptive(light: 0xF0EBE2, dark: 0x322F2A)
+    static let ink = adaptive(light: 0x1C1917, dark: 0xF5F2EB)
+    static let muted = adaptive(light: 0x6B645C, dark: 0xA8A095)
     static let border = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 1.0, alpha: 0.10)
-            : NSColor(red: 28.0 / 255.0, green: 25.0 / 255.0, blue: 23.0 / 255.0, alpha: 0.10)
+        appearance.isDark ? NSColor(white: 1, alpha: 0.09) : NSColor(hex: 0x1C1917, alpha: 0.10)
     })
 
-    static let cardCornerRadius: CGFloat = 14
-    static let controlCornerRadius: CGFloat = 10
+    /// Text on top of a level color or `ink`.
+    static let onStrong = adaptive(light: 0xFFFFFF, dark: 0x17181B)
+    /// Due labels, counts and errors.
+    static let accent = levelColor(.veryCasual)
+    static let saved = levelColor(.neutral)
 
-    static func headwordFont(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
-        .system(size: size, weight: weight, design: .serif)
+    /// One color per register level. The color is only a quick hint:
+    /// every place that uses it also shows the level name.
+    static func levelColor(_ level: RegisterLevel?) -> Color {
+        switch level {
+        case .veryCasual: return adaptive(light: 0xB54B29, dark: 0xEC8A64)
+        case .casual: return adaptive(light: 0x966300, dark: 0xDDAA4C)
+        case .neutral: return adaptive(light: 0x37754F, dark: 0x72C097)
+        case .work: return adaptive(light: 0x25707C, dark: 0x62B6C2)
+        case .formal: return adaptive(light: 0x3B5C98, dark: 0x93B1E8)
+        case nil: return ink
+        }
+    }
+
+    static let cardCornerRadius: CGFloat = 26
+    static let controlCornerRadius: CGFloat = 16
+
+    /// English words and sentences use the rounded font. Vietnamese and UI text use `bodyFont`.
+    static func englishFont(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .rounded)
     }
 
     static func bodyFont(size: CGFloat = 14, weight: Font.Weight = .regular) -> Font {
-        .system(size: size, weight: weight, design: .default)
+        .system(size: size, weight: weight)
     }
 
-    static func monoFont(size: CGFloat = 12) -> Font {
-        .system(size: size, weight: .regular, design: .monospaced)
+    static let spring = Animation.spring(response: 0.38, dampingFraction: 0.72)
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(nsColor: NSColor(name: nil) { NSColor(hex: $0.isDark ? dark : light) })
     }
+}
+
+private extension NSAppearance {
+    var isDark: Bool { bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 }
 
 private extension NSColor {

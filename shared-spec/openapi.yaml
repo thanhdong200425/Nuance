@@ -238,6 +238,16 @@ components:
         preferredAccent:
           $ref: "#/components/schemas/Accent"
 
+    RegisterLevel:
+      type: integer
+      minimum: 1
+      maximum: 5
+      nullable: true
+      description: >-
+        Who the expression is for. 1 = very casual, 2 = casual, 3 = neutral, 4 = work, 5 = formal.
+        Missing or null when the level is unknown.
+      example: 2
+
     LookupCandidate:
       type: object
       required:
@@ -264,6 +274,8 @@ components:
         register:
           type: string
           example: Tự nhiên / Gọn nhẹ
+        registerLevel:
+          $ref: "#/components/schemas/RegisterLevel"
         nuanceVi:
           type: string
         exampleEn:
@@ -420,6 +432,8 @@ components:
           type: string
         register:
           type: string
+        registerLevel:
+          $ref: "#/components/schemas/RegisterLevel"
         nuanceVi:
           type: string
         exampleEn:

@@ -7,175 +7,111 @@ struct ApplyModeView: View {
     var onFinished: () -> Void
 
     @Environment(AppSession.self) private var session
+    @FocusState private var isEditorFocused: Bool
     @State private var sentence = ""
     @State private var isSubmitting = false
     @State private var errorMessage: String?
     @State private var feedback: ParsedApplyFeedback?
 
+    private var color: Color { WarmEditorialTheme.levelColor(RegisterLevel(level: card.registerLevel)) }
+    private var trimmedSentence: String { sentence.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            EditorialCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("TẦNG 2 · TỰ ĐẶT CÂU (APPLY)")
-                            .font(WarmEditorialTheme.bodyFont(size: 11, weight: .semibold))
-                            .foregroundStyle(WarmEditorialTheme.accent)
-                        Spacer()
-                        AudioPlayButton(text: card.term, accent: .us, cardId: card.id)
-                        AudioPlayButton(text: card.term, accent: .uk, cardId: card.id)
-                    }
-
-                    Text(card.term)
-                        .font(WarmEditorialTheme.headwordFont(size: 22))
-                        .foregroundStyle(WarmEditorialTheme.ink)
-                    Text("Tình huống: \(card.cueVi)")
-                        .font(WarmEditorialTheme.bodyFont(size: 13))
-                        .foregroundStyle(WarmEditorialTheme.muted)
-
-                    TextEditor(text: $sentence)
-                        .font(WarmEditorialTheme.bodyFont(size: 14))
-                        .frame(minHeight: 88)
-                        .padding(8)
-                        .background(WarmEditorialTheme.background)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: WarmEditorialTheme.controlCornerRadius)
-                                .stroke(WarmEditorialTheme.border, lineWidth: 1)
-                        )
-
-                    HStack {
-                        Button("Bỏ qua") { onFinished() }
-                            .buttonStyle(.bordered)
-                        Spacer()
-                        Button(isSubmitting ? "Đang chấm…" : "Chấm câu với AI") {
-                            Task { await submit() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(WarmEditorialTheme.accent)
-                        .disabled(sentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSubmitting)
-                    }
-
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(WarmEditorialTheme.bodyFont(size: 12))
-                            .foregroundStyle(WarmEditorialTheme.accent)
-                    }
+        ScrollView {
+            Group {
+                if let feedback {
+                    FeedbackCard(feedback: feedback, color: color)
+                } else {
+                    editor
                 }
             }
-
+            .padding(28)
+            .frame(maxWidth: 600, alignment: .leading)
+            .cardSurface(cornerRadius: 28)
+            .padding(.vertical, 30)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollClipDisabled()
+        .defaultScrollAnchor(.center)
+        .safeAreaInset(edge: .bottom) {
             if let feedback {
-                feedbackCard(feedback)
+                RatingDock(intervals: intervals, recommended: feedback.recommendedRating) { rate($0, feedback) }
             }
         }
     }
 
-    @ViewBuilder
-    private func feedbackCard(_ feedback: ParsedApplyFeedback) -> some View {
-        let previewIntervals = fsrsState.map {
-            FSRSScheduler().previewIntervals(for: $0.fsrsCard, now: .now)
-        } ?? [:]
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(card.cueVi)
+                        .font(WarmEditorialTheme.bodyFont(size: 16))
+                        .foregroundStyle(WarmEditorialTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(card.term)
+                        .font(WarmEditorialTheme.englishFont(size: 29, weight: .bold))
+                        .foregroundStyle(color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                AudioPlayButton(text: card.term, cardId: card.id, tint: color)
+            }
 
-        EditorialCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    Text(String(format: "%.1f / 10", feedback.response.score))
-                        .font(WarmEditorialTheme.bodyFont(size: 13, weight: .bold))
-                        .foregroundStyle(feedback.response.score >= 8 ? WarmEditorialTheme.saved : WarmEditorialTheme.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background((feedback.response.score >= 8 ? WarmEditorialTheme.saved : WarmEditorialTheme.accent).opacity(0.14))
-                        .clipShape(Capsule())
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(feedback.response.verdict)
-                            .font(WarmEditorialTheme.headwordFont(size: 17))
-                            .foregroundStyle(WarmEditorialTheme.ink)
-                        Text("Gợi ý mức ôn: \(ratingLabelVi(feedback.recommendedRating))")
-                            .font(WarmEditorialTheme.bodyFont(size: 11))
-                            .foregroundStyle(WarmEditorialTheme.muted)
+            LevelNote(level: RegisterLevel(level: card.registerLevel), fallback: card.register)
+
+            TextField("Câu của bạn", text: $sentence, prompt: Text("Viết một câu có “\(card.term)”"), axis: .vertical)
+                .textFieldStyle(.plain)
+                .labelsHidden()
+                .lineLimit(3...8)
+                .font(WarmEditorialTheme.englishFont(size: 18, weight: .medium))
+                .focused($isEditorFocused)
+                .padding(16)
+                .background(
+                    WarmEditorialTheme.sunk,
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                )
+                .onAppear { isEditorFocused = true }
+
+            if let errorMessage {
+                Text("Chưa chấm được câu này. \(errorMessage)")
+                    .font(WarmEditorialTheme.bodyFont(size: 13.5))
+                    .foregroundStyle(WarmEditorialTheme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Button("Quay lại thẻ", action: onFinished)
+                    .buttonStyle(PillButtonStyle())
+                Spacer()
+                Button {
+                    Task { await submit() }
+                } label: {
+                    HStack(spacing: 9) {
+                        Text(isSubmitting ? "Đang chấm…" : "Chấm câu")
+                        if !isSubmitting { KeyHint("⌘⏎") }
                     }
-                    Spacer()
                 }
-
-                if !feedback.response.diffBefore.isEmpty &&
-                    !feedback.response.diffAfter.isEmpty &&
-                    feedback.response.diffBefore != feedback.response.diffAfter {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("GỢI Ý CHỈNH")
-                            .font(WarmEditorialTheme.bodyFont(size: 11, weight: .semibold))
-                            .foregroundStyle(WarmEditorialTheme.muted)
-                        Text("−  \(feedback.response.diffBefore)")
-                            .font(WarmEditorialTheme.bodyFont(size: 12))
-                            .strikethrough()
-                            .foregroundStyle(WarmEditorialTheme.accent)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(WarmEditorialTheme.accent.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                        Text("+  \(feedback.response.diffAfter)")
-                            .font(WarmEditorialTheme.bodyFont(size: 12, weight: .semibold))
-                            .foregroundStyle(WarmEditorialTheme.saved)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(WarmEditorialTheme.saved.opacity(0.14))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(WarmEditorialTheme.backgroundSubtle)
-                    .clipShape(RoundedRectangle(cornerRadius: WarmEditorialTheme.controlCornerRadius))
-                }
-
-                Text(feedback.response.explanationVi)
-                    .font(WarmEditorialTheme.bodyFont(size: 13))
-                    .foregroundStyle(WarmEditorialTheme.ink)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("CÂU TỰ NHIÊN HƠN")
-                            .font(WarmEditorialTheme.bodyFont(size: 11, weight: .semibold))
-                            .foregroundStyle(WarmEditorialTheme.saved)
-                        Spacer()
-                        AudioPlayButton(text: feedback.response.polishedEn)
-                    }
-                    HighlightedText(
-                        parts: feedback.polishedHighlights,
-                        font: WarmEditorialTheme.headwordFont(size: 15, weight: .regular),
-                        highlightColor: WarmEditorialTheme.saved
-                    )
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(WarmEditorialTheme.saved.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: WarmEditorialTheme.controlCornerRadius))
-
-                Text("CHỌN NHỊP ÔN FSRS")
-                    .font(WarmEditorialTheme.bodyFont(size: 11, weight: .semibold))
-                    .foregroundStyle(WarmEditorialTheme.muted)
-
-                RatingBar(
-                    intervals: previewIntervals,
-                    recommendedRating: feedback.recommendedRating
-                ) { rating in
-                    let json = try? ApplyFeedbackParser.encode(feedback.response)
-                    session.rate(
-                        cardId: card.id,
-                        rating: rating,
-                        mode: .apply,
-                        userSentence: sentence,
-                        feedbackJSON: json
-                    )
-                    onFinished()
-                }
+                .buttonStyle(PillButtonStyle(fill: color))
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(trimmedSentence.isEmpty || isSubmitting)
             }
         }
     }
 
-    private func ratingLabelVi(_ rating: FsrsRating) -> String {
-        switch rating {
-        case .again: return "Quên"
-        case .hard: return "Khó"
-        case .good: return "Tốt"
-        case .easy: return "Dễ"
-        }
+    private var intervals: [FsrsRating: String] {
+        fsrsState.map { FSRSScheduler().previewIntervals(for: $0.fsrsCard, now: .now) } ?? [:]
+    }
+
+    private func rate(_ rating: FsrsRating, _ feedback: ParsedApplyFeedback) {
+        session.rate(
+            cardId: card.id,
+            rating: rating,
+            mode: .apply,
+            userSentence: trimmedSentence,
+            feedbackJSON: try? ApplyFeedbackParser.encode(feedback.response)
+        )
+        onFinished()
     }
 
     private func submit() async {
@@ -188,12 +124,104 @@ struct ApplyModeView: View {
                     cardId: card.id,
                     term: card.term,
                     contextPromptVi: card.cueVi,
-                    userSentence: sentence
+                    userSentence: trimmedSentence
                 )
             )
-            feedback = try ApplyFeedbackParser.parse(response: response, userSentence: sentence)
+            let parsed = try ApplyFeedbackParser.parse(response: response, userSentence: trimmedSentence)
+            withAnimation(WarmEditorialTheme.spring) { feedback = parsed }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+private struct FeedbackCard: View {
+    let feedback: ParsedApplyFeedback
+    let color: Color
+
+    private var response: ApplyEvaluateResponse { feedback.response }
+
+    /// The AI sends a placeholder instead of a quote when the sentence is already good.
+    private var hasCorrection: Bool {
+        !response.diffAfter.isEmpty
+            && response.diffBefore != response.diffAfter
+            && feedback.userHighlights.contains(where: \.isHighlighted)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                ScoreRing(score: response.score)
+                Text(response.verdict)
+                    .font(WarmEditorialTheme.bodyFont(size: 16, weight: .semibold))
+                    .foregroundStyle(WarmEditorialTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                correctedSentence
+                    .font(WarmEditorialTheme.englishFont(size: 21, weight: .medium))
+                    .lineSpacing(5)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(response.explanationVi)
+                    .font(WarmEditorialTheme.bodyFont(size: 14.5))
+                    .lineSpacing(3)
+                    .foregroundStyle(WarmEditorialTheme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Câu tự nhiên hơn")
+                    .font(WarmEditorialTheme.bodyFont(size: 14, weight: .semibold))
+                    .foregroundStyle(WarmEditorialTheme.ink)
+                HStack(spacing: 14) {
+                    HighlightedText(
+                        parts: feedback.polishedHighlights,
+                        font: WarmEditorialTheme.englishFont(size: 18),
+                        highlightColor: WarmEditorialTheme.saved
+                    )
+                    Spacer(minLength: 0)
+                    AudioPlayButton(text: response.polishedEn, tint: WarmEditorialTheme.saved)
+                }
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    /// The learner's own sentence, with the wrong part struck through and the fix right after it.
+    private var correctedSentence: Text {
+        feedback.userHighlights.reduce(Text("")) { result, part in
+            guard part.isHighlighted, hasCorrection else {
+                return result + Text(part.text).foregroundStyle(WarmEditorialTheme.ink)
+            }
+            return result
+                + Text(part.text)
+                    .strikethrough(color: WarmEditorialTheme.accent)
+                    .foregroundStyle(WarmEditorialTheme.muted)
+                + Text(" \(response.diffAfter)")
+                    .foregroundStyle(WarmEditorialTheme.saved)
+                    .fontWeight(.bold)
+        }
+    }
+}
+
+private struct ScoreRing: View {
+    let score: Double
+
+    var body: some View {
+        let color = score >= 8 ? WarmEditorialTheme.saved : WarmEditorialTheme.levelColor(.casual)
+        ZStack {
+            Circle().stroke(WarmEditorialTheme.sunk, lineWidth: 6)
+            Circle()
+                .trim(from: 0, to: score / 10)
+                .stroke(color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Text(score, format: .number.precision(.fractionLength(0...1)))
+                .font(WarmEditorialTheme.englishFont(size: 17, weight: .bold))
+                .foregroundStyle(WarmEditorialTheme.ink)
+        }
+        .frame(width: 50, height: 50)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(score.formatted()) trên 10 điểm")
     }
 }

@@ -31,7 +31,19 @@ nuance/
 | Accent (Terracotta / Amber) | `#C25934` | `#E07A52` |
 | Saved (Sage) | `#2F6F4E` | `#68B88E` |
 
-Typography pairs **Editorial Serif** for English headwords with **System Sans** for UI and Vietnamese nuance notes.
+Typography: Android pairs **Editorial Serif** for English headwords with **System Sans**. macOS uses **SF Rounded** for English text and **System Sans** for UI and Vietnamese notes.
+
+### Register scale (macOS)
+
+Each word has a level from 1 to 5 (`registerLevel` in the API). Never show a level by color alone: always show its name, and one sentence about when to use it (`RegisterLevel.swift`).
+
+| Level | Name | Light | Dark |
+| :--- | :--- | :--- | :--- |
+| 1 | Rất thân mật | `#B54B29` | `#EC8A64` |
+| 2 | Thân mật | `#966300` | `#DDAA4C` |
+| 3 | Trung tính | `#37754F` | `#72C097` |
+| 4 | Công việc | `#25707C` | `#62B6C2` |
+| 5 | Trang trọng | `#3B5C98` | `#93B1E8` |
 
 ## Quick Start
 
@@ -56,7 +68,12 @@ openssl rand -base64 32
 cd macos
 swift build
 swift run NuanceApp
+scripts/build-app.sh   # release build in .build/Nuance.app
 ```
+
+The app supports macOS 15 and builds with Xcode 16. Liquid Glass appears only when you build with Xcode 26 or newer and run on macOS 26 or newer.
+
+To test without your real cards and token, run a debug build with `NUANCE_STORE`, `NUANCE_API` and `NUANCE_TOKEN` (see `DebugOverrides.swift`).
 
 ### 3. Android App (`android/`)
 ```bash

@@ -11,9 +11,9 @@ enum AppThemeMode: String, Codable, CaseIterable, Sendable, Identifiable {
 
     var label: String {
         switch self {
-        case .system: return "Hệ thống"
-        case .light: return "Giấy ấm"
-        case .dark: return "Than ấm"
+        case .system: return "Tự động"
+        case .light: return "Sáng"
+        case .dark: return "Tối"
         }
     }
 

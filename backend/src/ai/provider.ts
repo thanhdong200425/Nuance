@@ -22,6 +22,7 @@ Return ONLY valid JSON matching this schema (no markdown fences):
       "ipa": "/.../",
       "partOfSpeech": "noun|verb|adj|adv|phrasal verb|idiom",
       "register": "short Vietnamese label e.g. Tự nhiên / Gọn nhẹ",
+      "registerLevel": 1 | 2 | 3 | 4 | 5,
       "nuanceVi": "1-2 concise Vietnamese sentences explaining exact nuance & when to use it",
       "exampleEn": "natural modern example sentence",
       "exampleVi": "natural Vietnamese translation",
@@ -44,6 +45,8 @@ Rules:
 - Classify "vi_concept" for Vietnamese words/concepts (provide 3-4 nuanced candidates, omit situationSentences).
 - Classify "vi_situation" for Vietnamese communication scenarios (provide 3 situationSentences + extract reusable phrases into candidates).
 - Classify "en_explain" for English words/phrases (explain the real nuance deeply + 1-2 close alternatives in candidates).
+- "registerLevel" says who the expression is for: 1 = very casual or slang (close friends), 2 = casual (friends, close colleagues), 3 = neutral (anyone, spoken or written), 4 = work (email, meetings, reports), 5 = formal (contracts, official letters, essays). Judge each candidate on its own. Do not spread candidates across levels to fill the scale.
+- For "vi_situation", every highlightedPhrases entry must be the "term" of one candidate, spelled as it appears in sentenceEn.
 - Prefer natural modern phrasing over literal word-for-word translation.`;
 
 const APPLY_SYSTEM_PROMPT = `You are Nuance, a supportive English writing coach grading a learner's sentence.

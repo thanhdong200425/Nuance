@@ -19,6 +19,7 @@ enum LibraryStore {
             ipa: candidate.ipa,
             partOfSpeech: candidate.partOfSpeech,
             register: candidate.register,
+            registerLevel: candidate.registerLevel,
             nuanceVi: candidate.nuanceVi,
             exampleEn: candidate.exampleEn,
             exampleVi: candidate.exampleVi,
@@ -37,10 +38,6 @@ enum LibraryStore {
         return card
     }
 
-    static func isSaved(term: String, context: ModelContext) -> Bool {
-        (try? findActiveCard(term: term, context: context)) != nil
-    }
-
     static func softDelete(_ card: CardEntity, context: ModelContext) throws {
         let now = Date()
         card.deletedAt = now
@@ -53,8 +50,16 @@ enum LibraryStore {
         let descriptor = FetchDescriptor<CardEntity>()
         let cards = try context.fetch(descriptor)
         return cards.first {
-            $0.deletedAt == nil && $0.term.compare(term, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+            $0.deletedAt == nil && isSameTerm($0.term, term)
         }
+    }
+
+    static func isSameTerm(_ lhs: String, _ rhs: String) -> Bool {
+        termKey(lhs) == termKey(rhs)
+    }
+
+    static func termKey(_ term: String) -> String {
+        term.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 
     static func card(id: String, context: ModelContext) throws -> CardEntity? {

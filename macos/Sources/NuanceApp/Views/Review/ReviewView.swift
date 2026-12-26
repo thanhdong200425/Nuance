@@ -7,72 +7,34 @@ struct ReviewView: View {
     @Query private var cards: [CardEntity]
     @Query private var states: [FsrsStateEntity]
 
-    @State private var revealed = false
-
     var body: some View {
-        @Bindable var session = session
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
-
-                Picker("Chế độ ôn tập", selection: $session.reviewMode) {
-                    ForEach(ReviewPracticeMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
+        VStack(spacing: 0) {
+            if let target = applyTargetCard {
+                ReviewProgress(done: session.reviewedTodayCount, left: session.reviewQueue.count)
+                ApplyModeView(card: target, fsrsState: state(for: target.id), onFinished: leaveApply)
+                    .id(target.id)
+            } else if let card = currentCard, let state = state(for: card.id) {
+                ReviewProgress(done: session.reviewedTodayCount, left: session.reviewQueue.count)
+                FlashCardView(card: card, state: state, hasMore: session.reviewQueue.count > 1) {
+                    session.practiceCardInApply(cardId: card.id)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                switch session.reviewMode {
-                case .cloze:
-                    if let current = currentCard, let state = state(for: current.id) {
-                        reviewCard(current, state: state)
-                    } else {
-                        emptyState
-                    }
-                case .apply:
-                    if let target = applyTargetCard {
-                        ApplyModeView(
-                            card: target,
-                            fsrsState: state(for: target.id)
-                        ) {
-                            session.applyTargetCardId = nil
-                            revealed = false
-                            session.refreshReviewQueue()
-                        }
-                        .id(target.id)
-                    } else {
-                        emptyState
-                    }
-                }
+                // `reps` is part of the identity: a card in learning can come back right after itself.
+                .id("\(card.id)-\(state.reps)-\(state.lapses)")
+            } else {
+                ReviewDoneView(hasReviewed: session.reviewedTodayCount > 0)
             }
-            .padding(28)
         }
+        .padding(.horizontal, 40)
+        .padding(.top, 18)
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { session.refreshReviewQueue() }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Ôn tập nhẹ nhàng")
-                .font(WarmEditorialTheme.headwordFont(size: 28))
-                .foregroundStyle(WarmEditorialTheme.ink)
-            Text("Đã ôn \(session.reviewedTodayCount) · Còn \(session.remainingSlots) / \(session.settings.dailyCardCap) thẻ hôm nay · Không áp lực streak.")
-                .font(WarmEditorialTheme.bodyFont(size: 13))
-                .foregroundStyle(WarmEditorialTheme.muted)
-        }
-    }
-
-    private var emptyState: some View {
-        EditorialCard {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Hôm nay nhẹ nhàng vậy là đủ")
-                    .font(WarmEditorialTheme.headwordFont(size: 20))
-                    .foregroundStyle(WarmEditorialTheme.ink)
-                Text("Không còn thẻ đến hạn trong giới hạn hôm nay. Tra và lưu thêm cụm từ mới ở tab Tra cứu bất cứ khi nào bạn gặp nhé.")
-                    .font(WarmEditorialTheme.bodyFont(size: 13))
-                    .foregroundStyle(WarmEditorialTheme.muted)
-            }
-        }
+    private func leaveApply() {
+        session.applyTargetCardId = nil
+        session.reviewMode = .cloze
+        session.refreshReviewQueue()
     }
 
     private var currentCard: CardEntity? {
@@ -81,107 +43,236 @@ struct ReviewView: View {
     }
 
     private var applyTargetCard: CardEntity? {
-        if let targetId = session.applyTargetCardId,
-           let match = cards.first(where: { $0.id == targetId && $0.deletedAt == nil }) {
-            return match
-        }
-        return currentCard
+        guard session.reviewMode == .apply, let targetId = session.applyTargetCardId else { return nil }
+        return cards.first { $0.id == targetId && $0.deletedAt == nil }
     }
 
     private func state(for cardId: String) -> FsrsStateEntity? {
         states.first { $0.cardId == cardId }
     }
+}
+
+private struct ReviewProgress: View {
+    let done: Int
+    let left: Int
+
+    var body: some View {
+        let total = done + left
+        HStack(spacing: 14) {
+            GeometryReader { proxy in
+                Capsule()
+                    .fill(WarmEditorialTheme.sunk)
+                    .overlay(alignment: .leading) {
+                        Capsule()
+                            .fill(WarmEditorialTheme.saved)
+                            .frame(width: total == 0 ? 0 : proxy.size.width * CGFloat(done) / CGFloat(total))
+                    }
+            }
+            .frame(height: 12)
+            Text("\(done) / \(total) thẻ")
+                .font(WarmEditorialTheme.bodyFont(size: 14))
+                .monospacedDigit()
+                .foregroundStyle(WarmEditorialTheme.muted)
+        }
+        .frame(maxWidth: 600)
+        .animation(WarmEditorialTheme.spring, value: done)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Đã ôn \(done) trên \(total) thẻ hôm nay")
+    }
+}
+
+private struct FlashCardView: View {
+    let card: CardEntity
+    let state: FsrsStateEntity
+    let hasMore: Bool
+    var onApply: () -> Void
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isRevealed = false
+    @State private var isShown = false
+    /// -1 leaves to the left (forgotten), 1 to the right, 0 stays.
+    @State private var exit: CGFloat = 0
+
+    private var entry: EntryContent { EntryContent(card) }
+
+    var body: some View {
+        ScrollView {
+            ZStack {
+                if hasMore { DeckEdges() }
+                face
+                    .cardSurface(cornerRadius: 28)
+                    // Move the card as one layer. Without it, the answer word can move on its own.
+                    .geometryGroup()
+                    .offset(x: exit * 760, y: exit == 0 ? 0 : -20)
+                    .rotationEffect(.degrees(exit * 9))
+                    .opacity(exit == 0 ? 1 : 0)
+            }
+            .frame(maxWidth: 600)
+            .scaleEffect(isShown || reduceMotion ? 1 : 0.95)
+            .padding(.vertical, 30)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollClipDisabled()
+        .defaultScrollAnchor(.center)
+        .safeAreaInset(edge: .bottom) { dock }
+        .onAppear {
+            withAnimation(WarmEditorialTheme.spring) { isShown = true }
+        }
+    }
+
+    private var face: some View {
+        let color = WarmEditorialTheme.levelColor(entry.level)
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(card.cueVi)
+                .font(WarmEditorialTheme.bodyFont(size: 16))
+                .foregroundStyle(WarmEditorialTheme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            SentenceFlow(
+                tokens: ClozeText.tokens(prompt: card.clozePrompt, answer: entry.termInExample),
+                size: 25,
+                weight: .medium
+            ) { token in
+                Text(token.text)
+                    .fontWeight(.bold)
+                    .foregroundStyle(isRevealed ? color : .clear)
+                    .padding(.horizontal, 11)
+                    .background(
+                        isRevealed ? color.opacity(0.16) : WarmEditorialTheme.sunk,
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    )
+                    .accessibilityLabel(isRevealed ? token.text : "chỗ trống")
+            }
+
+            if isRevealed {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .top, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            // The sentence shows the inflected form, so show the saved form too when it differs.
+                            if !LibraryStore.isSameTerm(card.term, entry.termInExample) {
+                                Text(card.term)
+                                    .font(WarmEditorialTheme.englishFont(size: 20, weight: .bold))
+                                    .foregroundStyle(color)
+                            }
+                            EntryMeta(ipa: card.ipa, partOfSpeech: card.partOfSpeech)
+                            Text(card.nuanceVi)
+                                .font(WarmEditorialTheme.bodyFont(size: 15.5))
+                                .lineSpacing(3)
+                                .foregroundStyle(WarmEditorialTheme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        AudioPlayButton(text: card.term, cardId: card.id, tint: color)
+                    }
+                    LevelNote(level: entry.level, fallback: entry.register)
+                }
+                .padding(.top, 4)
+                .transition(.opacity)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, minHeight: 230, alignment: .leading)
+    }
 
     @ViewBuilder
-    private func reviewCard(_ card: CardEntity, state: FsrsStateEntity) -> some View {
-        EditorialCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("TẦNG 1 · NHỚ NHANH / CLOZE")
-                        .font(WarmEditorialTheme.bodyFont(size: 11, weight: .semibold))
-                        .foregroundStyle(WarmEditorialTheme.muted)
-                    Spacer()
-                    if state.reps > 0 {
-                        Text("Đã ôn \(state.reps) lần")
-                            .font(WarmEditorialTheme.bodyFont(size: 11))
-                            .foregroundStyle(WarmEditorialTheme.muted)
+    private var dock: some View {
+        if isRevealed {
+            RatingDock(intervals: FSRSScheduler().previewIntervals(for: state.fsrsCard, now: .now), onRate: rate)
+        } else {
+            HStack(spacing: 6) {
+                Button("Tự đặt câu", action: onApply)
+                    .buttonStyle(PillButtonStyle(fill: nil))
+                Button {
+                    withAnimation(reduceMotion ? nil : WarmEditorialTheme.spring) { isRevealed = true }
+                } label: {
+                    HStack(spacing: 9) {
+                        Text("Hiện đáp án")
+                        KeyHint("Space")
                     }
                 }
-
-                Text(card.cueVi)
-                    .font(WarmEditorialTheme.bodyFont(size: 16, weight: .medium))
-                    .foregroundStyle(WarmEditorialTheme.ink)
-
-                Text(card.clozePrompt)
-                    .font(WarmEditorialTheme.headwordFont(size: 18, weight: .regular))
-                    .italic()
-                    .foregroundStyle(WarmEditorialTheme.ink)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(WarmEditorialTheme.backgroundSubtle)
-                    .clipShape(RoundedRectangle(cornerRadius: WarmEditorialTheme.controlCornerRadius))
-
-                if !card.tags.isEmpty {
-                    FlowTagLayout {
-                        ForEach(card.tags, id: \.self) { tag in
-                            TagChip(text: tag)
-                        }
-                    }
-                }
-
-                if revealed {
-                    Divider()
-
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(card.term)
-                            .font(WarmEditorialTheme.headwordFont(size: 26))
-                            .foregroundStyle(WarmEditorialTheme.accent)
-                        Spacer()
-                        AudioPlayButton(text: card.term, accent: .us, cardId: card.id)
-                        AudioPlayButton(text: card.term, accent: .uk, cardId: card.id)
-                    }
-                    Text("\(card.ipa) · \(card.partOfSpeech) · \(card.register)")
-                        .font(WarmEditorialTheme.bodyFont(size: 12))
-                        .foregroundStyle(WarmEditorialTheme.muted)
-                    Text(card.nuanceVi)
-                        .font(WarmEditorialTheme.bodyFont(size: 13))
-                        .foregroundStyle(WarmEditorialTheme.ink)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("“\(card.exampleEn)”")
-                            .font(WarmEditorialTheme.headwordFont(size: 15, weight: .regular))
-                            .italic()
-                            .foregroundStyle(WarmEditorialTheme.ink)
-                        Text(card.exampleVi)
-                            .font(WarmEditorialTheme.bodyFont(size: 12))
-                            .foregroundStyle(WarmEditorialTheme.muted)
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(WarmEditorialTheme.saved.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: WarmEditorialTheme.controlCornerRadius))
-
-                    Text("CHỌN NHỊP ÔN FSRS")
-                        .font(WarmEditorialTheme.bodyFont(size: 11, weight: .semibold))
-                        .foregroundStyle(WarmEditorialTheme.muted)
-                        .padding(.top, 4)
-
-                    RatingBar(intervals: FSRSScheduler().previewIntervals(for: state.fsrsCard, now: .now)) { rating in
-                        session.rate(cardId: card.id, rating: rating, mode: .cloze)
-                        revealed = false
-                    }
-                } else {
-                    HStack(spacing: 10) {
-                        Button("Hiện đáp án") { revealed = true }
-                            .buttonStyle(.borderedProminent)
-                            .tint(WarmEditorialTheme.accent)
-                        Button("Tự đặt câu (Apply)") {
-                            session.applyTargetCardId = card.id
-                            session.reviewMode = .apply
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
+                .buttonStyle(PillButtonStyle(fill: WarmEditorialTheme.ink))
+                .keyboardShortcut(.space, modifiers: [])
             }
+            .padding(7)
+            .glassSurface(in: Capsule())
+        }
+    }
+
+    private func rate(_ rating: FsrsRating) {
+        // A second key press during the exit animation must not rate the card twice.
+        guard exit == 0 else { return }
+        let save = { session.rate(cardId: card.id, rating: rating, mode: .cloze) }
+        guard !reduceMotion else {
+            exit = 1
+            save()
+            return
+        }
+        withAnimation(.easeIn(duration: 0.26)) {
+            exit = rating == .again ? -1 : 1
+        } completion: {
+            save()
+        }
+    }
+}
+
+/// Two card edges under the current card, to show that more cards follow.
+private struct DeckEdges: View {
+    var body: some View {
+        VStack(spacing: -70) {
+            Spacer()
+            edge(inset: 20).zIndex(1)
+            edge(inset: 42).opacity(0.5)
+        }
+        .offset(y: 21)
+        .accessibilityHidden(true)
+    }
+
+    private func edge(inset: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+        return shape
+            .fill(WarmEditorialTheme.surface)
+            .overlay(shape.strokeBorder(WarmEditorialTheme.border))
+            .frame(height: 80)
+            .padding(.horizontal, inset)
+    }
+}
+
+private struct ReviewDoneView: View {
+    let hasReviewed: Bool
+
+    @Environment(AppSession.self) private var session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isShown = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: hasReviewed ? "checkmark" : "rectangle.stack")
+                .font(.system(size: 36, weight: .bold))
+                .foregroundStyle(WarmEditorialTheme.onStrong)
+                .frame(width: 88, height: 88)
+                .background(
+                    WarmEditorialTheme.saved.shadow(.inner(color: .black.opacity(0.16), radius: 0, y: -5)),
+                    in: Circle()
+                )
+                .scaleEffect(isShown || reduceMotion ? 1 : 0.4)
+                .padding(.bottom, 14)
+            Text(hasReviewed ? "Xong phần hôm nay" : "Hôm nay không có thẻ đến hạn")
+                .font(WarmEditorialTheme.bodyFont(size: 27, weight: .bold))
+                .foregroundStyle(WarmEditorialTheme.ink)
+            Text(hasReviewed
+                ? "Bạn đã ôn \(session.reviewedTodayCount) thẻ."
+                : "Tra và lưu một từ, thẻ đầu tiên sẽ xuất hiện ở đây.")
+                .font(WarmEditorialTheme.bodyFont(size: 16))
+                .foregroundStyle(WarmEditorialTheme.muted)
+                .padding(.bottom, 16)
+            Button("Tra từ mới") { session.selectedTab = .lookup }
+                .buttonStyle(PillButtonStyle(fill: WarmEditorialTheme.ink))
+        }
+        .frame(maxHeight: .infinity)
+        .onAppear {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { isShown = true }
         }
     }
 }

@@ -10,11 +10,16 @@ export const LookupRequestSchema = z.object({
   preferredAccent: AccentSchema.optional().default("us"),
 });
 
+// 1 = very casual, 2 = casual, 3 = neutral, 4 = work, 5 = formal.
+export const RegisterLevelSchema = z.number().int().min(1).max(5);
+
 export const LookupCandidateSchema = z.object({
   term: z.string().min(1),
   ipa: z.string().min(1),
   partOfSpeech: z.string().min(1),
   register: z.string().min(1),
+  // A missing or invalid level must not fail the whole lookup. The apps show no level then.
+  registerLevel: RegisterLevelSchema.optional().catch(undefined),
   nuanceVi: z.string().min(1),
   exampleEn: z.string().min(1),
   exampleVi: z.string().min(1),
@@ -65,6 +70,7 @@ export const CardRecordSchema = z.object({
   ipa: z.string(),
   partOfSpeech: z.string(),
   register: z.string(),
+  registerLevel: RegisterLevelSchema.nullable().optional(),
   nuanceVi: z.string(),
   exampleEn: z.string(),
   exampleVi: z.string(),

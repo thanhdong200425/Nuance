@@ -33,6 +33,7 @@ public struct LookupCandidate: Codable, Sendable, Equatable, Identifiable {
     public var ipa: String
     public var partOfSpeech: String
     public var register: String
+    public var registerLevel: Int?
     public var nuanceVi: String
     public var exampleEn: String
     public var exampleVi: String
@@ -45,6 +46,7 @@ public struct LookupCandidate: Codable, Sendable, Equatable, Identifiable {
         ipa: String,
         partOfSpeech: String,
         register: String,
+        registerLevel: Int? = nil,
         nuanceVi: String,
         exampleEn: String,
         exampleVi: String,
@@ -56,6 +58,7 @@ public struct LookupCandidate: Codable, Sendable, Equatable, Identifiable {
         self.ipa = ipa
         self.partOfSpeech = partOfSpeech
         self.register = register
+        self.registerLevel = registerLevel
         self.nuanceVi = nuanceVi
         self.exampleEn = exampleEn
         self.exampleVi = exampleVi
@@ -192,6 +195,7 @@ public struct CardRecord: Codable, Sendable, Equatable {
     public var ipa: String
     public var partOfSpeech: String
     public var register: String
+    public var registerLevel: Int?
     public var nuanceVi: String
     public var exampleEn: String
     public var exampleVi: String
@@ -211,6 +215,7 @@ public struct CardRecord: Codable, Sendable, Equatable {
         ipa: String,
         partOfSpeech: String,
         register: String,
+        registerLevel: Int? = nil,
         nuanceVi: String,
         exampleEn: String,
         exampleVi: String,
@@ -229,6 +234,7 @@ public struct CardRecord: Codable, Sendable, Equatable {
         self.ipa = ipa
         self.partOfSpeech = partOfSpeech
         self.register = register
+        self.registerLevel = registerLevel
         self.nuanceVi = nuanceVi
         self.exampleEn = exampleEn
         self.exampleVi = exampleVi

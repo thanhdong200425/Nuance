@@ -17,14 +17,26 @@ struct NuanceApp: App {
                 }
         }
         .modelContainer(session.container)
-        .defaultSize(width: 980, height: 680)
+        .defaultSize(width: 1040, height: 720)
+        .windowToolbarStyle(.unified)
+        .commands {
+            CommandMenu("Đi tới") {
+                ForEach(NuanceTab.allCases) { tab in
+                    Button(tab.rawValue) { session.selectedTab = tab }
+                        .keyboardShortcut(tab.shortcut, modifiers: .command)
+                }
+                Divider()
+                Button("Panel tra nhanh") { appDelegate.panel.toggle() }
+            }
+        }
 
         Settings {
             SettingsView()
                 .environment(session)
                 .modelContainer(session.container)
                 .preferredColorScheme(session.settings.themeMode.colorScheme)
-                .frame(minWidth: 540, minHeight: 540)
+                .frame(width: 540)
+                .frame(minHeight: 520)
         }
     }
 }

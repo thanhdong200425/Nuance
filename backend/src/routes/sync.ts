@@ -15,6 +15,7 @@ interface CardRow {
   ipa: string;
   part_of_speech: string;
   register: string;
+  register_level: number | null;
   nuance_vi: string;
   example_en: string;
   example_vi: string;
@@ -67,6 +68,7 @@ function mapCardRow(row: CardRow): CardRecord {
     ipa: row.ipa,
     partOfSpeech: row.part_of_speech,
     register: row.register,
+    registerLevel: row.register_level,
     nuanceVi: row.nuance_vi,
     exampleEn: row.example_en,
     exampleVi: row.example_vi,
@@ -131,15 +133,16 @@ syncRoute.post("/", async (c) => {
     statements.push(
       c.env.DB.prepare(
         `INSERT INTO cards (
-          id, term, ipa, part_of_speech, register, nuance_vi, example_en, example_vi,
+          id, term, ipa, part_of_speech, register, register_level, nuance_vi, example_en, example_vi,
           cloze_prompt, cue_vi, tags_json, audio_us_key, audio_uk_key, source_query,
           created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           term = excluded.term,
           ipa = excluded.ipa,
           part_of_speech = excluded.part_of_speech,
           register = excluded.register,
+          register_level = COALESCE(excluded.register_level, cards.register_level),
           nuance_vi = excluded.nuance_vi,
           example_en = excluded.example_en,
           example_vi = excluded.example_vi,
@@ -158,6 +161,8 @@ syncRoute.post("/", async (c) => {
         card.ipa,
         card.partOfSpeech,
         card.register,
+        // Clients that do not know this field send nothing. COALESCE keeps the stored level.
+        card.registerLevel ?? null,
         card.nuanceVi,
         card.exampleEn,
         card.exampleVi,

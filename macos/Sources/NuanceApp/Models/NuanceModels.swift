@@ -9,6 +9,8 @@ final class CardEntity {
     var ipa: String
     var partOfSpeech: String
     var register: String
+    /// 1...5, see `RegisterLevel`. Nil when the backend gave no level.
+    var registerLevel: Int?
     var nuanceVi: String
     var exampleEn: String
     var exampleVi: String
@@ -29,6 +31,7 @@ final class CardEntity {
         ipa: String,
         partOfSpeech: String,
         register: String,
+        registerLevel: Int? = nil,
         nuanceVi: String,
         exampleEn: String,
         exampleVi: String,
@@ -48,6 +51,7 @@ final class CardEntity {
         self.ipa = ipa
         self.partOfSpeech = partOfSpeech
         self.register = register
+        self.registerLevel = registerLevel
         self.nuanceVi = nuanceVi
         self.exampleEn = exampleEn
         self.exampleVi = exampleVi
@@ -75,6 +79,7 @@ final class CardEntity {
             ipa: ipa,
             partOfSpeech: partOfSpeech,
             register: register,
+            registerLevel: registerLevel,
             nuanceVi: nuanceVi,
             exampleEn: exampleEn,
             exampleVi: exampleVi,
@@ -95,6 +100,7 @@ final class CardEntity {
         ipa = record.ipa
         partOfSpeech = record.partOfSpeech
         register = record.register
+        registerLevel = record.registerLevel
         nuanceVi = record.nuanceVi
         exampleEn = record.exampleEn
         exampleVi = record.exampleVi

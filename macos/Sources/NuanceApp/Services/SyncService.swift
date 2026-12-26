@@ -71,6 +71,7 @@ enum SyncService {
                     ipa: record.ipa,
                     partOfSpeech: record.partOfSpeech,
                     register: record.register,
+                    registerLevel: record.registerLevel,
                     nuanceVi: record.nuanceVi,
                     exampleEn: record.exampleEn,
                     exampleVi: record.exampleVi,

@@ -21,7 +21,7 @@ App cá nhân (single-user) giúp **tra cứu cách diễn đạt tiếng Anh th
 | **AI Provider** | Backend thiết kế adapter interface linh hoạt: mặc định dùng **Claude Haiku 5.5** (`claude-haiku-5-5` qua Anthropic API), giữ adapter **Gemini API** làm fallback (đổi hoặc phân tách model tra cứu vs chấm câu Apply bằng env). |
 | **Backend & Hosting** | **TypeScript (Hono)** trên **Cloudflare Workers** + **D1** (SQLite database) + **R2** (cache audio TTS). |
 | **Xác thực & Sync** | **Personal Bearer Token** (1 secret duy nhất lưu trong macOS Keychain & Android Keystore / `EncryptedSharedPreferences`). Không cần màn hình login. |
-| **Ngôn ngữ thiết kế** | **Warm Editorial & Native Craft** (Things 3 / Craft / Apple Books):<br>• *Light*: warm paper `#FAF8F4`, surface `#FFFFFF`, ink `#1C1917`, muted `#6B645C`, terracotta `#C25934`, sage `#2F6F4E`.<br>• *Dark*: warm charcoal `#181715`, elevated `#22201D`, cream `#F5F2EB`, warm amber `#E07A52`.<br>• *Typography*: Editorial Serif (headword tiếng Anh) + System Sans (UI & giải thích tiếng Việt). |
+| **Ngôn ngữ thiết kế** | **Warm Editorial & Native Craft** (Things 3 / Craft / Apple Books):<br>• *Light*: warm paper `#FAF8F4`, surface `#FFFFFF`, ink `#1C1917`, muted `#6B645C`, terracotta `#C25934`, sage `#2F6F4E`.<br>• *Dark*: warm charcoal `#181715`, elevated `#22201D`, cream `#F5F2EB`, warm amber `#E07A52`.<br>• *Typography*: Android: Editorial Serif (headword tiếng Anh) + System Sans. macOS: SF Rounded (tiếng Anh) + System Sans (UI & giải thích tiếng Việt).<br>• *Thang sắc thái* (macOS): 5 mức từ Rất thân mật đến Trang trọng, luôn ghi tên mức và câu giải thích, không chỉ dùng màu. |
 
 ## 3. Cấu trúc hệ thống (Monorepo)
 
