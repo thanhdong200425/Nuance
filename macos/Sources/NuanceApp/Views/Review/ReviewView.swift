@@ -97,7 +97,8 @@ private struct FlashCardView: View {
     private var entry: EntryContent { EntryContent(card) }
 
     var body: some View {
-        ScrollView {
+        // Swift 6.1 (Xcode 16.4, used by CI) cannot choose an init here without `showsIndicators`.
+        ScrollView(.vertical, showsIndicators: true) {
             ZStack {
                 if hasMore { DeckEdges() }
                 face
