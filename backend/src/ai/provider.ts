@@ -61,7 +61,16 @@ Rating guide (FSRS): 1=Again (wrong meaning/missing target), 2=Hard (noticeable 
 
 function extractJsonObject(raw: string): unknown {
   const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-  return JSON.parse(trimmed);
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(trimmed.slice(start, end + 1));
+    }
+    throw new Error("Model response did not contain a valid JSON object.");
+  }
 }
 
 class GeminiProvider implements AIProvider {
@@ -123,6 +132,16 @@ class ClaudeProvider implements AIProvider {
   ) {}
 
   private async generateJson(systemPrompt: string, userPrompt: string): Promise<unknown> {
+    const requestBody: Record<string, unknown> = {
+      model: this.model,
+      max_tokens: 4096,
+      system: systemPrompt,
+      messages: [{ role: "user", content: userPrompt }],
+    };
+    if (this.model.startsWith("claude-haiku-5")) {
+      requestBody.output_config = { effort: "low" };
+    }
+
     const response = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
@@ -130,13 +149,7 @@ class ClaudeProvider implements AIProvider {
         "x-api-key": this.apiKey,
         "anthropic-version": "2023-06-01",
       },
-      body: JSON.stringify({
-        model: this.model,
-        max_tokens: 1200,
-        temperature: 0.4,
-        system: systemPrompt,
-        messages: [{ role: "user", content: userPrompt }],
-      }),
+      body: JSON.stringify(requestBody),
     });
 
     if (!response.ok) {
