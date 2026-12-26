@@ -4,7 +4,13 @@ import UserNotifications
 enum NotificationService {
     static let reminderIdentifier = "nuance.daily-review-reminder"
 
+    /// `UNUserNotificationCenter.current()` aborts a SwiftPM executable that is not inside an app bundle.
+    static var isAvailable: Bool {
+        Bundle.main.bundleIdentifier != nil
+    }
+
     static func requestAuthorization() async -> Bool {
+        guard isAvailable else { return false }
         do {
             return try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         } catch {
@@ -13,6 +19,7 @@ enum NotificationService {
     }
 
     static func scheduleDailyReminder(hour: Int, minute: Int, dueCount: Int) async {
+        guard isAvailable else { return }
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [reminderIdentifier])
 
