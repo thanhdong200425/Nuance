@@ -1,153 +1,151 @@
 package com.nuance.app
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Book
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Style
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.nuance.app.ui.NuanceUiState
+import com.nuance.app.ui.NuanceViewModel
+import com.nuance.app.ui.components.NuanceTabScaffold
+import com.nuance.app.ui.screens.LookupScreen
+import com.nuance.app.ui.screens.ReviewScreen
+import com.nuance.app.ui.screens.SettingsScreen
+import com.nuance.app.ui.screens.VaultScreen
 import com.nuance.app.ui.theme.NuanceTheme
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val app = application as NuanceApplication
+        val initialTab = intent?.getIntExtra(EXTRA_OPEN_TAB, 0) ?: 0
+
         setContent {
-            NuanceTheme {
-                NuanceRootScreen()
+            val viewModel: NuanceViewModel = viewModel(
+                factory = NuanceViewModel.Factory(app.container.repository, initialTab),
+            )
+            val state by viewModel.uiState.collectAsState()
+            val permissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission(),
+            ) { }
+
+            NuanceTheme(themeMode = state.settings.settings.themeMode) {
+                NuanceRootShell(
+                    state = state,
+                    viewModel = viewModel,
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 }
 
 @Composable
-private fun NuanceRootScreen() {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var query by remember { mutableStateOf("") }
+private fun NuanceRootShell(
+    state: NuanceUiState,
+    viewModel: NuanceViewModel,
+    onRequestNotificationPermission: () -> Unit,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
 
-    val items = listOf(
-        "Tra cứu" to Icons.Outlined.Search,
-        "Ôn tập" to Icons.Outlined.Style,
-        "Kho từ" to Icons.Outlined.Book,
-        "Cài đặt" to Icons.Outlined.Settings,
-    )
+    LaunchedEffect(state.snackbarMessage, state.undoDeletedCardId) {
+        val msg = state.snackbarMessage ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = msg,
+            actionLabel = if (state.undoDeletedCardId != null) "Hoàn tác" else null,
+            duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed && state.undoDeletedCardId != null) {
+            viewModel.undoDelete()
+        } else {
+            viewModel.clearSnackbar()
+        }
+    }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                items.forEachIndexed { index, (label, icon) ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        icon = { Icon(icon, contentDescription = label) },
-                        label = { Text(label) },
-                    )
-                }
-            }
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            when (selectedTab) {
-                0 -> {
-                    Text("Nuance", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "Tra cách diễn đạt tự nhiên theo ngữ cảnh — không dịch máy từng từ.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = { Text("Ví dụ: sự tiện lợi trong tiếng anh là gì…") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                    )
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                        ),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text("hassle-free", style = MaterialTheme.typography.headlineSmall)
-                            Text(
-                                "/ˈhæs.əl friː/ · adj · Tự nhiên / Gọn nhẹ",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "Thẻ mẫu — kết nối Cloudflare Workers backend để tra cứu trực tiếp bằng Claude Haiku 5.5.",
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    }
-                }
+    NuanceTabScaffold(
+        selectedTab = state.selectedTab,
+        dueCount = state.review.dueCount,
+        onSelectTab = viewModel::selectTab,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) {
+        when (state.selectedTab) {
+            0 -> LookupScreen(
+                state = state.lookup,
+                audioState = state.audio,
+                onQueryChange = viewModel::updateLookupQuery,
+                onSubmitQuery = viewModel::runLookup,
+                onClear = viewModel::clearLookupResult,
+                onToggleAccent = viewModel::togglePreferredAccent,
+                onOpenHistory = viewModel::openHistoryItem,
+                onSaveCandidate = viewModel::saveCandidate,
+                onPlayAudio = { text, accent -> viewModel.playAudio(text, accent) },
+            )
 
-                1 -> {
-                    Text("Ôn tập FSRS", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "Tối đa 15 thẻ/ngày · Offline-first với Room · Nhắc ôn nhẹ nhàng lúc 07:00 AM.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            1 -> ReviewScreen(
+                state = state.review,
+                audioState = state.audio,
+                preferredAccent = state.settings.settings.preferredAccent,
+                onModeChange = viewModel::setReviewMode,
+                onRevealAnswer = viewModel::revealAnswer,
+                onApplySentenceChange = viewModel::updateApplySentence,
+                onEvaluateApply = viewModel::evaluateApply,
+                onSubmitRating = viewModel::submitReview,
+                onPlayAudio = viewModel::playAudio,
+                onGoToLookup = { viewModel.selectTab(0) },
+            )
 
-                2 -> {
-                    Text("Kho từ đã lưu", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "Lưu 1 chạm — AI tự gắn tag #Work, #Casual, #Idiom…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            2 -> VaultScreen(
+                state = state.vault,
+                audioState = state.audio,
+                preferredAccent = state.settings.settings.preferredAccent,
+                onSearchChange = viewModel::updateVaultQuery,
+                onSelectTag = viewModel::selectVaultTag,
+                onOpenCard = viewModel::openVaultCard,
+                onPlayAudio = viewModel::playAudio,
+                onPracticeApply = viewModel::practiceCardInApply,
+                onDeleteCard = viewModel::deleteCard,
+            )
 
-                else -> {
-                    Text("Cài đặt", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "Giờ nhắc ôn mặc định: 07:00 AM (tùy chỉnh trong bản v1) · Personal Bearer Token lưu trong Android Keystore.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            else -> SettingsScreen(
+                state = state.settings,
+                onSaveApiUrl = viewModel::saveApiBaseUrl,
+                onSaveToken = viewModel::saveToken,
+                onCheckConnection = viewModel::checkConnection,
+                onSyncNow = viewModel::syncNow,
+                onDailyCapChange = viewModel::updateDailyCap,
+                onReminderChange = viewModel::updateReminder,
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onAccentChange = viewModel::togglePreferredAccent,
+                onThemeChange = viewModel::updateThemeMode,
+            )
         }
     }
 }

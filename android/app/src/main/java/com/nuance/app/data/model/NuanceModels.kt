@@ -25,6 +25,23 @@ enum class LookupMode {
 }
 
 @Serializable
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK,
+}
+
+@Serializable
+data class HealthResponse(
+    val status: String,
+    val service: String,
+    val aiProvider: String,
+    val applyAiProvider: String,
+    val ttsProvider: String,
+    val timestamp: String,
+)
+
+@Serializable
 data class LookupRequest(
     val query: String,
     val preferredAccent: Accent = Accent.US,

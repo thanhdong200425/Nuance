@@ -5,8 +5,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
+        android:name=".NuanceApplication"
         android:allowBackup="true"
-        android:label="Nuance"
+        android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
@@ -24,7 +25,7 @@
         <activity
             android:name=".ProcessTextActivity"
             android:exported="true"
-            android:label="Tra với Nuance"
+            android:label="@string/process_text_label"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
             android:launchMode="singleTask">
