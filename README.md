@@ -39,7 +39,7 @@ Typography pairs **Editorial Serif** for English headwords with **System Sans** 
 ```bash
 cd backend
 cp .dev.vars.example .dev.vars
-# Fill PERSONAL_API_TOKEN, GEMINI_API_KEY, GOOGLE_TTS_API_KEY (and optional ANTHROPIC_API_KEY)
+# Fill PERSONAL_API_TOKEN, ANTHROPIC_API_KEY, ELEVENLABS_API_KEY (and optional GEMINI_API_KEY / GOOGLE_TTS_API_KEY)
 pnpm install
 pnpm typecheck
 pnpm db:migrate:local

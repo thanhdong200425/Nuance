@@ -15,10 +15,10 @@ App cá nhân (single-user) giúp **tra cứu cách diễn đạt tiếng Anh th
 | **Ôn tập & Apply** | Tự build **FSRS** 2 tầng: **Tầng 1 (Ôn nhanh)** — gợi ý tình huống Việt hoặc điền khuyết Cloze → bật ra cụm Anh; **Tầng 2 (Apply)** — tự đặt câu theo ngữ cảnh, AI chấm, diff lỗi & gợi ý câu tự nhiên hơn. |
 | **Platform & Chiến lược** | **Shared Backend** + build **song song** 2 native app ngay từ v1: **macOS (SwiftUI)** và **Android (Jetpack Compose)**. |
 | **Đặc quyền Native v1** | • **macOS**: Global Hotkey (`⌘⇧Space`) + Floating Panel (kiểu Spotlight/Raycast).<br>• **Android**: Text-Selection Action (`PROCESS_TEXT` trên menu Copy/Paste mở Bottom Sheet tra & lưu).<br>• **Cả 2 nền tảng**: Offline-first SRS (`SwiftData` / `Room`), đồng bộ ngầm với backend khi có mạng. |
-| **Âm thanh & Phát âm** | **Google Cloud Text-to-Speech** (`Neural2` / `Chirp 3 HD` — US & UK) sử dụng trực tiếp credit \$10/tháng từ gói Google AI Pro, cache file audio vĩnh viễn trên **Cloudflare R2** và local device để nghe lại offline. |
+| **Âm thanh & Phát âm** | **ElevenLabs TTS** (`eleven_flash_v2_5`, MP3 `128kbps`, giọng US/UK Infinity voices — dùng gói **ElevenLabs Starter** 30k credits/tháng ≈ 60k ký tự/tháng), cache file audio vĩnh viễn trên **Cloudflare R2** và local device để nghe lại offline. Giữ adapter **Google Cloud TTS** làm fallback qua env. |
 | **Tổ chức kho từ** | Lưu 1 chạm không cần chọn deck thủ công. AI tự gắn tag ngữ cảnh/sắc thái (`#Work`, `#Casual`, `#Idiom`, `#Tech`…); hỗ trợ lọc & ôn theo tag hoặc toàn bộ kho. |
 | **Nhịp ôn tập** | Nhẹ nhàng, không áp lực: mặc định tối đa **15 thẻ/ngày** (mới + đến hạn) + **1 notification lịch sự lúc 07:00 AM** (có thể điều chỉnh tự do trong Settings trên cả macOS & Android) khi còn thẻ đến hạn. Không làm streak đỏ. |
-| **AI Provider** | Backend thiết kế adapter interface linh hoạt: dùng **Gemini API** (tận dụng \$10/tháng credit Google AI Pro sau khi claim trên Google AI Studio) kết hợp adapter **Claude Haiku** (đổi hoặc phân tách model tra cứu vs chấm câu Apply bằng env). |
+| **AI Provider** | Backend thiết kế adapter interface linh hoạt: mặc định dùng **Claude Haiku 5.5** (`claude-haiku-5-5` qua Anthropic API), giữ adapter **Gemini API** làm fallback (đổi hoặc phân tách model tra cứu vs chấm câu Apply bằng env). |
 | **Backend & Hosting** | **TypeScript (Hono)** trên **Cloudflare Workers** + **D1** (SQLite database) + **R2** (cache audio TTS). |
 | **Xác thực & Sync** | **Personal Bearer Token** (1 secret duy nhất lưu trong macOS Keychain & Android Keystore / `EncryptedSharedPreferences`). Không cần màn hình login. |
 | **Ngôn ngữ thiết kế** | **Warm Editorial & Native Craft** (Things 3 / Craft / Apple Books):<br>• *Light*: warm paper `#FAF8F4`, surface `#FFFFFF`, ink `#1C1917`, muted `#6B645C`, terracotta `#C25934`, sage `#2F6F4E`.<br>• *Dark*: warm charcoal `#181715`, elevated `#22201D`, cream `#F5F2EB`, warm amber `#E07A52`.<br>• *Typography*: Editorial Serif (headword tiếng Anh) + System Sans (UI & giải thích tiếng Việt). |
@@ -30,8 +30,8 @@ nuance/
 ├── backend/                  # Cloudflare Workers (Hono + TypeScript)
 │   ├── src/
 │   │   ├── routes/           # /v1/lookup, /v1/apply/evaluate, /v1/tts, /v1/audio/:key, /v1/sync
-│   │   ├── ai/               # Provider interface (gemini.ts, claude.ts) + structured JSON prompts
-│   │   ├── tts/              # Google Cloud TTS adapter + R2 cache lookup/store
+│   │   ├── ai/               # Provider interface (Claude Haiku 5.5 primary, Gemini fallback) + JSON prompts
+│   │   ├── tts/              # ElevenLabs TTS adapter (Google Cloud TTS fallback) + R2 cache lookup/store
 │   │   └── middleware/       # Personal Bearer Token auth
 │   ├── migrations/           # D1 SQL migrations
 │   └── wrangler.toml
@@ -50,6 +50,6 @@ nuance/
 - `tts_cache`: `audio_key`, `text`, `accent`, `voice_name`, `content_type`, `byte_size`, `created_at`
 
 ## 5. Bước tiếp theo
-1. Claim **\$10/tháng credit Google AI Pro** trên Google AI Studio & tạo API key (Gemini + Google Cloud TTS).
+1. Tạo API key **Anthropic** (Claude Haiku 5.5) và copy API key từ **ElevenLabs** (gói Starter).
 2. Điền `.dev.vars`, chạy migration D1 local & test endpoint backend đầu tiên.
 3. Hoàn thiện từng tính năng song song trên macOS & Android.

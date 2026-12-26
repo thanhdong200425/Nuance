@@ -13,10 +13,17 @@ binding = "AUDIO_BUCKET"
 bucket_name = "nuance-audio"
 
 [vars]
-AI_PROVIDER = "gemini"
-APPLY_AI_PROVIDER = "gemini"
+AI_PROVIDER = "claude"
+APPLY_AI_PROVIDER = "claude"
+CLAUDE_MODEL = "claude-haiku-5-5"
 GEMINI_MODEL = "gemini-2.5-flash"
-CLAUDE_MODEL = "claude-haiku-4-5"
-TTS_PROVIDER = "google_cloud"
+TTS_PROVIDER = "elevenlabs"
+ELEVENLABS_MODEL = "eleven_flash_v2_5"
+ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_128"
+# ElevenLabs Infinity voices (permanent; legacy Default voices retire Dec 31, 2026)
+# US: Elara - Crisp Pro Narrator | UK: Eldrin - Crisp British Baritone
+ELEVENLABS_VOICE_US = "WQP7cQUF5aAS6Axh5yaa"
+ELEVENLABS_VOICE_UK = "6WwXjDDEMyNmFG95zycZ"
+# Optional fallback voices when TTS_PROVIDER = "google_cloud"
 TTS_VOICE_US = "en-US-Chirp3-HD-Achernar"
 TTS_VOICE_UK = "en-GB-Chirp3-HD-Achernar"

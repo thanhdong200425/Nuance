@@ -212,7 +212,8 @@ components:
           enum: [gemini, claude]
         ttsProvider:
           type: string
-          example: google_cloud
+          enum: [elevenlabs, google_cloud]
+          example: elevenlabs
         timestamp:
           type: string
           format: date-time

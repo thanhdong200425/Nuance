@@ -100,7 +100,7 @@ struct MainContentView: View {
                 Text("/ˈhæs.əl friː/ · adj · Tự nhiên / Gọn nhẹ")
                     .font(WarmEditorialTheme.monoFont(size: 12))
                     .foregroundStyle(WarmEditorialTheme.muted)
-                Text("Thẻ mẫu minh họa — kết nối Cloudflare Workers backend để tra cứu trực tiếp bằng Gemini API / Claude Haiku.")
+                Text("Thẻ mẫu minh họa — kết nối Cloudflare Workers backend để tra cứu trực tiếp bằng Claude Haiku 5.5.")
                     .font(WarmEditorialTheme.bodyFont(size: 13))
                     .foregroundStyle(WarmEditorialTheme.ink)
             }

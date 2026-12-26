@@ -12,9 +12,9 @@ app.get("/v1/health", (c) =>
   c.json({
     status: "ok",
     service: "nuance-api",
-    aiProvider: c.env.AI_PROVIDER ?? "gemini",
-    applyAiProvider: c.env.APPLY_AI_PROVIDER ?? "gemini",
-    ttsProvider: c.env.TTS_PROVIDER ?? "google_cloud",
+    aiProvider: c.env.AI_PROVIDER ?? "claude",
+    applyAiProvider: c.env.APPLY_AI_PROVIDER ?? "claude",
+    ttsProvider: c.env.TTS_PROVIDER ?? "elevenlabs",
     timestamp: new Date().toISOString(),
   }),
 );

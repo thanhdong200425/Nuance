@@ -171,16 +171,16 @@ class ClaudeProvider implements AIProvider {
 }
 
 export function createAIProvider(env: Env, task: "lookup" | "apply"): AIProvider {
-  const providerName = task === "apply" ? env.APPLY_AI_PROVIDER : env.AI_PROVIDER;
-  if (providerName === "claude") {
-    if (!env.ANTHROPIC_API_KEY) {
-      throw new Error("ANTHROPIC_API_KEY is required when provider is 'claude'.");
+  const providerName = (task === "apply" ? env.APPLY_AI_PROVIDER : env.AI_PROVIDER) || "claude";
+  if (providerName === "gemini") {
+    if (!env.GEMINI_API_KEY) {
+      throw new Error("GEMINI_API_KEY is required when provider is 'gemini'.");
     }
-    return new ClaudeProvider(env.ANTHROPIC_API_KEY, env.CLAUDE_MODEL || "claude-haiku-4-5");
+    return new GeminiProvider(env.GEMINI_API_KEY, env.GEMINI_MODEL || "gemini-2.5-flash");
   }
 
-  if (!env.GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is required when provider is 'gemini'.");
+  if (!env.ANTHROPIC_API_KEY) {
+    throw new Error("ANTHROPIC_API_KEY is required when provider is 'claude'.");
   }
-  return new GeminiProvider(env.GEMINI_API_KEY, env.GEMINI_MODEL || "gemini-2.5-flash");
+  return new ClaudeProvider(env.ANTHROPIC_API_KEY, env.CLAUDE_MODEL || "claude-haiku-5-5");
 }

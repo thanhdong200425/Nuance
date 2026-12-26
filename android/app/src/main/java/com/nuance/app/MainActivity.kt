@@ -114,7 +114,7 @@ private fun NuanceRootScreen() {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                "Thẻ mẫu — kết nối Cloudflare Workers backend để tra cứu trực tiếp bằng Gemini / Claude Haiku.",
+                                "Thẻ mẫu — kết nối Cloudflare Workers backend để tra cứu trực tiếp bằng Claude Haiku 5.5.",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }

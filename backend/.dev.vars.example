@@ -2,11 +2,12 @@
 # Generate with: openssl rand -base64 32
 PERSONAL_API_TOKEN="replace-with-random-secret"
 
-# Primary AI (Google AI Pro $10/mo credit via Google AI Studio)
-GEMINI_API_KEY=""
-
-# Optional alternate AI provider (set AI_PROVIDER=claude or APPLY_AI_PROVIDER=claude)
+# Primary AI (Claude Haiku 5.5 via Anthropic API)
 ANTHROPIC_API_KEY=""
 
-# Google Cloud Text-to-Speech API key (uses the same Google Cloud billing / credit)
+# Primary TTS (ElevenLabs Starter / API)
+ELEVENLABS_API_KEY=""
+
+# Optional fallback providers (set AI_PROVIDER/APPLY_AI_PROVIDER=gemini or TTS_PROVIDER=google_cloud)
+GEMINI_API_KEY=""
 GOOGLE_TTS_API_KEY=""
