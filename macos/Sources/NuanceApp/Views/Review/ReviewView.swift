@@ -97,8 +97,7 @@ private struct FlashCardView: View {
     private var entry: EntryContent { EntryContent(card) }
 
     var body: some View {
-        // Swift 6.1 (Xcode 16.4, used by CI) cannot choose an init here without `showsIndicators`.
-        ScrollView(.vertical, showsIndicators: true) {
+        ScrollView {
             ZStack {
                 if hasMore { DeckEdges() }
                 face
@@ -106,7 +105,8 @@ private struct FlashCardView: View {
                     // Move the card as one layer. Without it, the answer word can move on its own.
                     .geometryGroup()
                     .offset(x: exit * 760, y: exit == 0 ? 0 : -20)
-                    .rotationEffect(.degrees(exit * 9))
+                    // Swift 6.1 (Xcode 16.4, used by CI) needs the Double conversion.
+                    .rotationEffect(.degrees(Double(exit) * 9))
                     .opacity(exit == 0 ? 1 : 0)
             }
             .frame(maxWidth: 600)
