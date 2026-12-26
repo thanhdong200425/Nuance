@@ -1,144 +1,6 @@
 import Foundation
+import NuanceCore
 import SwiftData
-
-// MARK: - API DTOs (matching shared-spec/openapi.yaml)
-
-enum NuanceAccent: String, Codable, Sendable {
-    case us
-    case uk
-}
-
-enum LookupMode: String, Codable, Sendable {
-    case viConcept = "vi_concept"
-    case viSituation = "vi_situation"
-    case enExplain = "en_explain"
-}
-
-struct LookupRequest: Codable, Sendable {
-    let query: String
-    let preferredAccent: NuanceAccent
-}
-
-struct LookupCandidate: Codable, Sendable, Identifiable {
-    var id: String { term }
-    let term: String
-    let ipa: String
-    let partOfSpeech: String
-    let register: String
-    let nuanceVi: String
-    let exampleEn: String
-    let exampleVi: String
-    let clozePrompt: String
-    let cueVi: String
-    let suggestedTags: [String]
-}
-
-struct SituationSentence: Codable, Sendable, Identifiable {
-    var id: String { "\(tone)-\(sentenceEn)" }
-    let tone: String
-    let sentenceEn: String
-    let sentenceVi: String
-    let highlightedPhrases: [String]
-}
-
-struct LookupResponse: Codable, Sendable {
-    let id: String
-    let query: String
-    let mode: LookupMode
-    let candidates: [LookupCandidate]
-    let situationSentences: [SituationSentence]?
-    let comparisonNoteVi: String
-    let createdAt: Date
-}
-
-struct ApplyEvaluateRequest: Codable, Sendable {
-    let cardId: String?
-    let term: String
-    let contextPromptVi: String
-    let userSentence: String
-}
-
-struct ApplyEvaluateResponse: Codable, Sendable {
-    let score: Double
-    let verdict: String
-    let diffBefore: String
-    let diffAfter: String
-    let explanationVi: String
-    let polishedEn: String
-    let recommendedRating: Int
-}
-
-struct TtsRequest: Codable, Sendable {
-    let text: String
-    let accent: NuanceAccent
-}
-
-struct TtsResponse: Codable, Sendable {
-    let audioKey: String
-    let audioUrl: String
-    let cached: Bool
-    let contentType: String
-}
-
-struct CardRecord: Codable, Sendable {
-    let id: String
-    let term: String
-    let ipa: String
-    let partOfSpeech: String
-    let register: String
-    let nuanceVi: String
-    let exampleEn: String
-    let exampleVi: String
-    let clozePrompt: String
-    let cueVi: String
-    let tags: [String]
-    let audioUsKey: String?
-    let audioUkKey: String?
-    let sourceQuery: String?
-    let createdAt: Date
-    let updatedAt: Date
-    let deletedAt: Date?
-}
-
-struct FsrsStateRecord: Codable, Sendable {
-    let cardId: String
-    let dueAt: Date
-    let stability: Double
-    let difficulty: Double
-    let elapsedDays: Int
-    let scheduledDays: Int
-    let reps: Int
-    let lapses: Int
-    let state: Int
-    let lastReviewAt: Date?
-    let updatedAt: Date
-}
-
-struct ReviewLogRecord: Codable, Sendable {
-    let id: String
-    let cardId: String
-    let mode: String
-    let rating: Int
-    let userSentence: String?
-    let aiFeedbackJson: String?
-    let reviewedAt: Date
-}
-
-struct SyncRequest: Codable, Sendable {
-    let lastSyncAt: Date?
-    let upsertedCards: [CardRecord]
-    let upsertedFsrsStates: [FsrsStateRecord]
-    let newReviewLogs: [ReviewLogRecord]
-}
-
-struct SyncResponse: Codable, Sendable {
-    let serverTime: Date
-    let cards: [CardRecord]
-    let fsrsStates: [FsrsStateRecord]
-    let reviewLogs: [ReviewLogRecord]
-}
-
-// MARK: - SwiftData Offline-First Models
 
 @Model
 final class CardEntity {
@@ -200,6 +62,53 @@ final class CardEntity {
         self.deletedAt = deletedAt
         self.needsSync = needsSync
     }
+
+    var tags: [String] {
+        get { TagNormalizer.decode(tagsJson) }
+        set { tagsJson = TagNormalizer.encode(newValue) }
+    }
+
+    func asRecord() -> CardRecord {
+        CardRecord(
+            id: id,
+            term: term,
+            ipa: ipa,
+            partOfSpeech: partOfSpeech,
+            register: register,
+            nuanceVi: nuanceVi,
+            exampleEn: exampleEn,
+            exampleVi: exampleVi,
+            clozePrompt: clozePrompt,
+            cueVi: cueVi,
+            tags: tags,
+            audioUsKey: audioUsKey,
+            audioUkKey: audioUkKey,
+            sourceQuery: sourceQuery,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            deletedAt: deletedAt
+        )
+    }
+
+    func apply(_ record: CardRecord) {
+        term = record.term
+        ipa = record.ipa
+        partOfSpeech = record.partOfSpeech
+        register = record.register
+        nuanceVi = record.nuanceVi
+        exampleEn = record.exampleEn
+        exampleVi = record.exampleVi
+        clozePrompt = record.clozePrompt
+        cueVi = record.cueVi
+        tags = record.tags
+        audioUsKey = record.audioUsKey
+        audioUkKey = record.audioUkKey
+        sourceQuery = record.sourceQuery
+        createdAt = record.createdAt
+        updatedAt = record.updatedAt
+        deletedAt = record.deletedAt
+        needsSync = false
+    }
 }
 
 @Model
@@ -244,6 +153,63 @@ final class FsrsStateEntity {
         self.updatedAt = updatedAt
         self.needsSync = needsSync
     }
+
+    var fsrsCard: FsrsCard {
+        get {
+            FsrsCard(
+                dueAt: dueAt,
+                stability: stability,
+                difficulty: difficulty,
+                elapsedDays: elapsedDays,
+                scheduledDays: scheduledDays,
+                reps: reps,
+                lapses: lapses,
+                state: FsrsCardState(rawValue: state) ?? .new,
+                lastReviewAt: lastReviewAt
+            )
+        }
+        set {
+            dueAt = newValue.dueAt
+            stability = newValue.stability
+            difficulty = newValue.difficulty
+            elapsedDays = newValue.elapsedDays
+            scheduledDays = newValue.scheduledDays
+            reps = newValue.reps
+            lapses = newValue.lapses
+            state = newValue.state.rawValue
+            lastReviewAt = newValue.lastReviewAt
+        }
+    }
+
+    func asRecord() -> FsrsStateRecord {
+        FsrsStateRecord(
+            cardId: cardId,
+            dueAt: dueAt,
+            stability: stability,
+            difficulty: difficulty,
+            elapsedDays: elapsedDays,
+            scheduledDays: scheduledDays,
+            reps: reps,
+            lapses: lapses,
+            state: state,
+            lastReviewAt: lastReviewAt,
+            updatedAt: updatedAt
+        )
+    }
+
+    func apply(_ record: FsrsStateRecord) {
+        dueAt = record.dueAt
+        stability = record.stability
+        difficulty = record.difficulty
+        elapsedDays = record.elapsedDays
+        scheduledDays = record.scheduledDays
+        reps = record.reps
+        lapses = record.lapses
+        state = record.state
+        lastReviewAt = record.lastReviewAt
+        updatedAt = record.updatedAt
+        needsSync = false
+    }
 }
 
 @Model
@@ -275,5 +241,28 @@ final class ReviewLogEntity {
         self.aiFeedbackJson = aiFeedbackJson
         self.reviewedAt = reviewedAt
         self.synced = synced
+    }
+
+    func asRecord() -> ReviewLogRecord {
+        ReviewLogRecord(
+            id: id,
+            cardId: cardId,
+            mode: mode,
+            rating: rating,
+            userSentence: userSentence,
+            aiFeedbackJson: aiFeedbackJson,
+            reviewedAt: reviewedAt
+        )
+    }
+}
+
+@Model
+final class SyncStateEntity {
+    @Attribute(.unique) var id: String
+    var lastSyncAt: Date?
+
+    init(id: String = "default", lastSyncAt: Date? = nil) {
+        self.id = id
+        self.lastSyncAt = lastSyncAt
     }
 }
