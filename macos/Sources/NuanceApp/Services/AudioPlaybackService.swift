@@ -72,8 +72,9 @@ final class AudioPlaybackService: NSObject, AVAudioPlayerDelegate {
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        let finishedID = ObjectIdentifier(player)
         Task { @MainActor in
-            guard self.player === player else { return }
+            guard let current = self.player, ObjectIdentifier(current) == finishedID else { return }
             self.player = nil
             self.setStatus(.idle)
         }
