@@ -5,7 +5,7 @@ compatibility_date = "2026-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "nuance-db"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "1cad9f17-1a5f-410b-8dea-ac06a9fda989"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
