@@ -3,11 +3,13 @@ import SwiftUI
 
 enum WarmEditorialTheme {
     // Adaptive colors matching Warm Editorial & Native Craft tokens
-    static let background = Color(nsColor: NSColor(name: nil) { appearance in
+    static let nsBackground = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(hex: 0x181715)
             : NSColor(hex: 0xFAF8F4)
-    })
+    }
+
+    static let background = Color(nsColor: nsBackground)
 
     static let backgroundSubtle = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
