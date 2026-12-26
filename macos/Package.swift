@@ -7,12 +7,23 @@ let package = Package(
         .macOS(.v15)
     ],
     products: [
-        .executable(name: "NuanceApp", targets: ["NuanceApp"])
+        .executable(name: "NuanceApp", targets: ["NuanceApp"]),
+        .library(name: "NuanceCore", targets: ["NuanceCore"])
     ],
     targets: [
+        .target(
+            name: "NuanceCore",
+            path: "Sources/NuanceCore"
+        ),
         .executableTarget(
             name: "NuanceApp",
+            dependencies: ["NuanceCore"],
             path: "Sources/NuanceApp"
+        ),
+        .testTarget(
+            name: "NuanceCoreTests",
+            dependencies: ["NuanceCore"],
+            path: "Tests/NuanceCoreTests"
         )
     ]
 )

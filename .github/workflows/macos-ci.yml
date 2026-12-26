@@ -1,0 +1,25 @@
+name: macos-ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: swift build && swift test
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Swift toolchain
+        run: swift --version
+
+      - name: Build
+        run: swift build
+
+      - name: Test
+        run: swift test
