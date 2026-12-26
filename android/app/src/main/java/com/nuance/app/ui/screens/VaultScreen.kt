@@ -1,7 +1,13 @@
 package com.nuance.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,8 +21,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,7 +40,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +52,7 @@ import com.nuance.app.ui.VaultUiState
 import com.nuance.app.ui.components.AccentAudioPill
 import com.nuance.app.ui.components.EditorialCard
 import com.nuance.app.ui.components.IpaMetadataLine
+import com.nuance.app.ui.components.LiquidScrollableTagBar
 import com.nuance.app.ui.components.NuanceIcon
 import com.nuance.app.ui.components.NuanceIcons
 import com.nuance.app.ui.components.TagChip
@@ -65,15 +72,17 @@ fun VaultScreen(
     onPracticeApply: (String) -> Unit,
     onDeleteCard: (String, String) -> Unit,
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val now = Instant.now()
 
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
+        item(key = "vault_header") {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     text = "Kho từ",
@@ -88,7 +97,7 @@ fun VaultScreen(
             }
         }
 
-        item {
+        item(key = "vault_search") {
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = onSearchChange,
@@ -110,7 +119,11 @@ fun VaultScreen(
                     )
                 },
                 trailingIcon = {
-                    if (state.searchQuery.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = state.searchQuery.isNotEmpty(),
+                        enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.75f, animationSpec = tween(160)),
+                        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.75f, animationSpec = tween(120)),
+                    ) {
                         IconButton(onClick = { onSearchChange("") }) {
                             NuanceIcon(
                                 iconRes = NuanceIcons.Close,
@@ -133,30 +146,17 @@ fun VaultScreen(
         }
 
         if (state.availableTags.isNotEmpty()) {
-            item {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item {
-                        FilterTagPill(
-                            label = "Tất cả",
-                            selected = state.selectedTag == null,
-                            onClick = { onSelectTag(null) },
-                        )
-                    }
-                    items(state.availableTags, key = { it }) { tag ->
-                        FilterTagPill(
-                            label = "#$tag",
-                            selected = state.selectedTag.equals(tag, ignoreCase = true),
-                            onClick = { onSelectTag(tag) },
-                        )
-                    }
-                }
+            item(key = "vault_tags") {
+                LiquidScrollableTagBar(
+                    items = listOf(null to "Tất cả") + state.availableTags.map { it to "#$it" },
+                    selectedKey = state.selectedTag,
+                    onSelect = onSelectTag,
+                )
             }
         }
 
         if (state.cards.isEmpty()) {
-            item {
+            item(key = "vault_empty") {
                 EditorialCard(contentPadding = PaddingValues(24.dp)) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -202,11 +202,16 @@ fun VaultScreen(
                     audioState = audioState,
                     onClick = { onOpenCard(item.card.id) },
                     onPlayAudio = { onPlayAudio(item.card.term, preferredAccent, item.card.id) },
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(200),
+                        placementSpec = spring(dampingRatio = 0.85f, stiffness = 420f),
+                        fadeOutSpec = tween(160),
+                    ),
                 )
             }
         }
 
-        item { Spacer(modifier = Modifier.height(4.dp)) }
+        item(key = "vault_bottom_spacer") { Spacer(modifier = Modifier.height(4.dp)) }
     }
 
     val selected = state.selectedCard
@@ -358,10 +363,11 @@ private fun VaultCardRow(
     audioState: AudioPlaybackState,
     onClick: () -> Unit,
     onPlayAudio: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val card = item.card
     val tags = card.tagsList()
-    EditorialCard(onClick = onClick) {
+    EditorialCard(modifier = modifier, onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
@@ -443,33 +449,6 @@ private fun DueStatusBadge(item: CardWithFsrs, now: Instant) {
                 MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.secondary
-            },
-        )
-    }
-}
-
-@Composable
-private fun FilterTagPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-        border = if (selected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelLarge,
-            color = if (selected) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
             },
         )
     }

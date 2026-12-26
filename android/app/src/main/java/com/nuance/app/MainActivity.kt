@@ -17,7 +17,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -28,6 +30,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
@@ -36,6 +39,7 @@ import com.nuance.app.data.local.AppSettings
 import com.nuance.app.data.model.ThemeMode
 import com.nuance.app.ui.NuanceUiState
 import com.nuance.app.ui.NuanceViewModel
+import com.nuance.app.ui.components.NuanceMotion
 import com.nuance.app.ui.components.NuanceTabScaffold
 import com.nuance.app.ui.screens.LookupScreen
 import com.nuance.app.ui.screens.ReviewScreen
@@ -153,6 +157,11 @@ private fun NuanceRootShell(
     onRequestNotificationPermission: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val lookupListState = rememberLazyListState()
+    val reviewListState = rememberLazyListState()
+    val vaultListState = rememberLazyListState()
+    val settingsListState = rememberLazyListState()
 
     LaunchedEffect(state.snackbarMessage, state.undoDeletedCardId) {
         val msg = state.snackbarMessage ?: return@LaunchedEffect
@@ -172,58 +181,81 @@ private fun NuanceRootShell(
         selectedTab = state.selectedTab,
         dueCount = state.review.dueCount,
         onSelectTab = viewModel::selectTab,
+        onReselectTab = { tab ->
+            val targetList = when (tab) {
+                0 -> lookupListState
+                1 -> reviewListState
+                2 -> vaultListState
+                else -> settingsListState
+            }
+            if (targetList.firstVisibleItemIndex > 0 || targetList.firstVisibleItemScrollOffset > 0) {
+                scope.launch { targetList.animateScrollToItem(0) }
+            }
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) {
-        when (state.selectedTab) {
-            0 -> LookupScreen(
-                state = state.lookup,
-                audioState = state.audio,
-                onQueryChange = viewModel::updateLookupQuery,
-                onSubmitQuery = viewModel::runLookup,
-                onClear = viewModel::clearLookupResult,
-                onToggleAccent = viewModel::togglePreferredAccent,
-                onOpenHistory = viewModel::openHistoryItem,
-                onSaveCandidate = viewModel::saveCandidate,
-                onPlayAudio = { text, accent -> viewModel.playAudio(text, accent) },
-            )
+        AnimatedContent(
+            targetState = state.selectedTab,
+            transitionSpec = {
+                NuanceMotion.directionalSlideFade(movingForward = targetState > initialState)
+            },
+            label = "mainTabContent",
+        ) { tab ->
+            when (tab) {
+                0 -> LookupScreen(
+                    state = state.lookup,
+                    audioState = state.audio,
+                    onQueryChange = viewModel::updateLookupQuery,
+                    onSubmitQuery = viewModel::runLookup,
+                    onClear = viewModel::clearLookupResult,
+                    onToggleAccent = viewModel::togglePreferredAccent,
+                    onOpenHistory = viewModel::openHistoryItem,
+                    onSaveCandidate = viewModel::saveCandidate,
+                    onPlayAudio = { text, accent -> viewModel.playAudio(text, accent) },
+                    listState = lookupListState,
+                )
 
-            1 -> ReviewScreen(
-                state = state.review,
-                audioState = state.audio,
-                preferredAccent = state.settings.settings.preferredAccent,
-                onModeChange = viewModel::setReviewMode,
-                onRevealAnswer = viewModel::revealAnswer,
-                onApplySentenceChange = viewModel::updateApplySentence,
-                onEvaluateApply = viewModel::evaluateApply,
-                onSubmitRating = viewModel::submitReview,
-                onPlayAudio = viewModel::playAudio,
-                onGoToLookup = { viewModel.selectTab(0) },
-            )
+                1 -> ReviewScreen(
+                    state = state.review,
+                    audioState = state.audio,
+                    preferredAccent = state.settings.settings.preferredAccent,
+                    onModeChange = viewModel::setReviewMode,
+                    onRevealAnswer = viewModel::revealAnswer,
+                    onApplySentenceChange = viewModel::updateApplySentence,
+                    onEvaluateApply = viewModel::evaluateApply,
+                    onSubmitRating = viewModel::submitReview,
+                    onPlayAudio = viewModel::playAudio,
+                    onGoToLookup = { viewModel.selectTab(0) },
+                    listState = reviewListState,
+                )
 
-            2 -> VaultScreen(
-                state = state.vault,
-                audioState = state.audio,
-                preferredAccent = state.settings.settings.preferredAccent,
-                onSearchChange = viewModel::updateVaultQuery,
-                onSelectTag = viewModel::selectVaultTag,
-                onOpenCard = viewModel::openVaultCard,
-                onPlayAudio = viewModel::playAudio,
-                onPracticeApply = viewModel::practiceCardInApply,
-                onDeleteCard = viewModel::deleteCard,
-            )
+                2 -> VaultScreen(
+                    state = state.vault,
+                    audioState = state.audio,
+                    preferredAccent = state.settings.settings.preferredAccent,
+                    onSearchChange = viewModel::updateVaultQuery,
+                    onSelectTag = viewModel::selectVaultTag,
+                    onOpenCard = viewModel::openVaultCard,
+                    onPlayAudio = viewModel::playAudio,
+                    onPracticeApply = viewModel::practiceCardInApply,
+                    onDeleteCard = viewModel::deleteCard,
+                    listState = vaultListState,
+                )
 
-            else -> SettingsScreen(
-                state = state.settings,
-                onSaveApiUrl = viewModel::saveApiBaseUrl,
-                onSaveToken = viewModel::saveToken,
-                onCheckConnection = viewModel::checkConnection,
-                onSyncNow = viewModel::syncNow,
-                onDailyCapChange = viewModel::updateDailyCap,
-                onReminderChange = viewModel::updateReminder,
-                onRequestNotificationPermission = onRequestNotificationPermission,
-                onAccentChange = viewModel::togglePreferredAccent,
-                onThemeChange = viewModel::updateThemeMode,
-            )
+                else -> SettingsScreen(
+                    state = state.settings,
+                    onSaveApiUrl = viewModel::saveApiBaseUrl,
+                    onSaveToken = viewModel::saveToken,
+                    onCheckConnection = viewModel::checkConnection,
+                    onSyncNow = viewModel::syncNow,
+                    onDailyCapChange = viewModel::updateDailyCap,
+                    onReminderChange = viewModel::updateReminder,
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onAccentChange = viewModel::togglePreferredAccent,
+                    onThemeChange = viewModel::updateThemeMode,
+                    listState = settingsListState,
+                )
+            }
         }
     }
 }
