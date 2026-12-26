@@ -20,7 +20,7 @@ struct AppSettings: Equatable {
 }
 
 enum SettingsStore {
-    private static let defaults = UserDefaults.standard
+    private static var defaults: UserDefaults { .standard }
     private static let baseURLKey = "nuance.baseURL"
     private static let dailyCapKey = "nuance.dailyCardCap"
     private static let reminderHourKey = "nuance.reminderHour"
