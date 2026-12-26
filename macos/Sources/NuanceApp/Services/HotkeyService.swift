@@ -50,7 +50,7 @@ final class HotkeyService {
 
     private func register(_ binding: HotkeyBinding) {
         unregister()
-        var hotKeyID = EventHotKeyID(signature: OSType(0x4E55414E), id: 1)
+        let hotKeyID = EventHotKeyID(signature: OSType(0x4E55414E), id: 1)
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
             binding.keyCode,

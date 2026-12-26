@@ -39,10 +39,12 @@ final class AppSession {
     var context: ModelContext { container.mainContext }
 
     init() {
-        settings = SettingsStore.load()
-        token = (try? KeychainStore.loadToken()) ?? ""
-        hasStoredToken = !token.isEmpty
-        tokenDraft = token.isEmpty ? "" : "••••••••"
+        let loadedSettings = SettingsStore.load()
+        let loadedToken = (try? KeychainStore.loadToken()) ?? ""
+        settings = loadedSettings
+        token = loadedToken
+        hasStoredToken = !loadedToken.isEmpty
+        tokenDraft = loadedToken.isEmpty ? "" : "••••••••"
 
         let schema = Schema([
             CardEntity.self,
@@ -56,8 +58,8 @@ final class AppSession {
             fatalError("Unable to create SwiftData container: \(error)")
         }
 
-        let url = URL(string: settings.baseURLString) ?? URL(string: "http://localhost:8787")!
-        apiClient = NuanceApiClient(baseURL: url, bearerToken: token)
+        let url = URL(string: loadedSettings.baseURLString) ?? URL(string: "http://localhost:8787")!
+        apiClient = NuanceApiClient(baseURL: url, bearerToken: loadedToken)
 
         audio.onStateChange = { [weak self] state in
             self?.audioState = state
