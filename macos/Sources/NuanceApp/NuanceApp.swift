@@ -35,6 +35,7 @@ private struct WindowAccessor: NSViewRepresentable {
         DispatchQueue.main.async {
             view.window?.identifier = NSUserInterfaceItemIdentifier("nuance-main")
             view.window?.title = "Nuance"
+            view.window?.backgroundColor = WarmEditorialTheme.nsBackground
         }
         return view
     }

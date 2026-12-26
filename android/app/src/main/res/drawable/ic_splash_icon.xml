@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Anchors intrinsic size to exact Android 12+ 288dp splash icon canvas -->
+    <item>
+        <shape android:shape="rectangle">
+            <size
+                android:width="288dp"
+                android:height="288dp" />
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+    <!-- Circular Warm Charcoal medallion strictly inside 160dp Android 12+ mask -->
+    <item
+        android:width="136dp"
+        android:height="136dp"
+        android:gravity="center">
+        <shape android:shape="oval">
+            <solid android:color="@color/nuance_splash_medallion_bg" />
+            <stroke
+                android:width="1.5dp"
+                android:color="@color/nuance_splash_medallion_stroke" />
+        </shape>
+    </item>
+    <!-- Extracted Nuance Fold sculptural ribbon -->
+    <item
+        android:width="112dp"
+        android:height="112dp"
+        android:gravity="center">
+        <bitmap
+            android:gravity="fill"
+            android:src="@drawable/ic_splash_fold_foreground" />
+    </item>
+</layer-list>

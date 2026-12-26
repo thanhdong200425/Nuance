@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nuance_splash_bg">#FAF8F4</color>
+    <color name="nuance_splash_wordmark">#1C1917</color>
+    <color name="nuance_splash_medallion_bg">#181715</color>
+    <color name="nuance_splash_medallion_stroke">#00000000</color>
+    <color name="nuance_launcher_bg">#181715</color>
+</resources>

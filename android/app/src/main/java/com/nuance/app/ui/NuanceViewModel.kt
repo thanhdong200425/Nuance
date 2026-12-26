@@ -82,6 +82,7 @@ data class NuanceUiState(
     val audio: AudioPlaybackState = AudioPlaybackState(),
     val snackbarMessage: String? = null,
     val undoDeletedCardId: String? = null,
+    val isLoaded: Boolean = false,
 )
 
 private data class TransientState(
@@ -221,6 +222,7 @@ class NuanceViewModel(
             audio = audio,
             snackbarMessage = ui.snackbarMessage,
             undoDeletedCardId = ui.undoDeletedCardId,
+            isLoaded = true,
         )
     }.stateIn(
         scope = viewModelScope,
