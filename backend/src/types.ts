@@ -3,6 +3,14 @@ import { z } from "zod";
 export const AccentSchema = z.enum(["us", "uk"]);
 export const LookupModeSchema = z.enum(["vi_concept", "vi_situation", "en_explain"]);
 export const ReviewModeSchema = z.enum(["recall", "cloze", "apply"]);
+export const MasteryStageSchema = z.enum(["passive", "prompted", "active"]);
+export const LearnExerciseTypeSchema = z.enum([
+  "listen_choice",
+  "guided_cloze",
+  "typing_cloze",
+  "listen_type",
+  "contextual_apply",
+]);
 export const RatingSchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
 
 export const LookupRequestSchema = z.object({
@@ -47,6 +55,9 @@ export const ApplyEvaluateRequestSchema = z.object({
   term: z.string().trim().min(1).max(200),
   contextPromptVi: z.string().trim().min(1).max(500),
   userSentence: z.string().trim().min(1).max(500),
+  register: z.string().trim().max(120).optional(),
+  registerLevel: RegisterLevelSchema.nullable().optional(),
+  nuanceVi: z.string().trim().max(600).optional(),
 });
 
 export const ApplyEvaluateResponseSchema = z.object({
@@ -57,6 +68,82 @@ export const ApplyEvaluateResponseSchema = z.object({
   explanationVi: z.string().min(1),
   polishedEn: z.string().min(1),
   recommendedRating: RatingSchema,
+});
+
+export const LearnSessionCardInputSchema = z.object({
+  cardId: z.string().min(1),
+  term: z.string().trim().min(1).max(200),
+  partOfSpeech: z.string().trim().max(80).default(""),
+  register: z.string().trim().max(120).default(""),
+  registerLevel: RegisterLevelSchema.nullable().optional(),
+  nuanceVi: z.string().trim().min(1).max(600),
+  exampleEn: z.string().trim().max(500).default(""),
+  cueVi: z.string().trim().max(500).default(""),
+  masteryStage: MasteryStageSchema.default("passive"),
+  stageStreak: z.number().int().min(0).max(10).default(0),
+});
+
+export const LearnSessionRequestSchema = z.object({
+  cards: z.array(LearnSessionCardInputSchema).min(1).max(5),
+  preferredAccent: AccentSchema.optional().default("us"),
+  audioEnabled: z.boolean().optional().default(true),
+});
+
+export const LearnExerciseOptionSchema = z.object({
+  id: z.string().min(1),
+  labelVi: z.string().min(1),
+  nuanceNoteVi: z.string().default(""),
+});
+
+export const LearnExerciseItemSchema = z.object({
+  cardId: z.string().min(1),
+  exerciseType: LearnExerciseTypeSchema,
+  sentenceEn: z.string().min(1),
+  blankedSentenceEn: z.string().min(1),
+  sentenceVi: z.string().min(1),
+  expectedAnswer: z.string().min(1),
+  acceptedAnswers: z.array(z.string().min(1)).default([]),
+  contextPromptVi: z.string().min(1),
+  grammarHintVi: z.string().default(""),
+  explanationVi: z.string().min(1),
+  options: z.array(LearnExerciseOptionSchema).nullable().optional(),
+  correctOptionId: z.string().nullable().optional(),
+  audioText: z.string().nullable().optional(),
+  audioKey: z.string().nullable().optional(),
+  audioUrl: z.string().nullable().optional(),
+});
+
+export const LearnSessionAiOptionSchema = z.object({
+  id: z.string().nullish().transform((v) => v ?? ""),
+  labelVi: z.string().nullish().transform((v) => v ?? ""),
+  nuanceNoteVi: z.string().nullish().transform((v) => v ?? ""),
+});
+
+export const LearnSessionAiItemSchema = z.object({
+  cardId: z.string().min(1),
+  exerciseType: LearnExerciseTypeSchema.optional(),
+  sentenceEn: z.string().trim().min(1),
+  blankedSentenceEn: z.string().nullish().transform((v) => v ?? ""),
+  sentenceVi: z.string().trim().min(1),
+  expectedAnswer: z.string().nullish().transform((v) => v ?? ""),
+  acceptedAnswers: z.array(z.string()).nullish().transform((v) => v ?? []),
+  contextPromptVi: z.string().nullish().transform((v) => v ?? ""),
+  grammarHintVi: z.string().nullish().transform((v) => v ?? ""),
+  explanationVi: z.string().nullish().transform((v) => v ?? ""),
+  options: z.array(LearnSessionAiOptionSchema).nullish(),
+  correctOptionId: z.string().nullish(),
+  audioText: z.string().nullish(),
+});
+
+export const LearnSessionAiPayloadSchema = z.object({
+  items: z.array(LearnSessionAiItemSchema).min(1),
+});
+
+export const LearnSessionResponseSchema = z.object({
+  sessionId: z.string().min(1),
+  accent: AccentSchema,
+  items: z.array(LearnExerciseItemSchema).min(1),
+  createdAt: z.string().datetime(),
 });
 
 export const TtsRequestSchema = z.object({
@@ -97,12 +184,15 @@ export const FsrsStateRecordSchema = z.object({
   state: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
   lastReviewAt: z.string().datetime().nullable().optional(),
   updatedAt: z.string().datetime(),
+  masteryStage: MasteryStageSchema.optional(),
+  stageStreak: z.number().int().min(0).optional(),
 });
 
 export const ReviewLogRecordSchema = z.object({
   id: z.string().min(1),
   cardId: z.string().min(1),
   mode: ReviewModeSchema,
+  exerciseType: z.string().nullable().optional(),
   rating: RatingSchema,
   userSentence: z.string().nullable().optional(),
   aiFeedbackJson: z.string().nullable().optional(),
@@ -119,6 +209,15 @@ export const SyncRequestSchema = z.object({
 export type LookupPayload = z.infer<typeof LookupPayloadSchema>;
 export type ApplyEvaluateRequest = z.infer<typeof ApplyEvaluateRequestSchema>;
 export type ApplyEvaluateResponse = z.infer<typeof ApplyEvaluateResponseSchema>;
+export type MasteryStage = z.infer<typeof MasteryStageSchema>;
+export type LearnExerciseType = z.infer<typeof LearnExerciseTypeSchema>;
+export type LearnSessionCardInput = z.infer<typeof LearnSessionCardInputSchema>;
+export type LearnSessionRequest = z.infer<typeof LearnSessionRequestSchema>;
+export type LearnExerciseOption = z.infer<typeof LearnExerciseOptionSchema>;
+export type LearnExerciseItem = z.infer<typeof LearnExerciseItemSchema>;
+export type LearnSessionAiItem = z.infer<typeof LearnSessionAiItemSchema>;
+export type LearnSessionAiPayload = z.infer<typeof LearnSessionAiPayloadSchema>;
+export type LearnSessionResponse = z.infer<typeof LearnSessionResponseSchema>;
 export type CardRecord = z.infer<typeof CardRecordSchema>;
 export type FsrsStateRecord = z.infer<typeof FsrsStateRecordSchema>;
 export type ReviewLogRecord = z.infer<typeof ReviewLogRecordSchema>;

@@ -60,6 +60,9 @@ interface NuanceDao {
     @Query("SELECT COUNT(*) FROM review_logs WHERE reviewed_at >= :sinceIso")
     fun observeReviewCountSince(sinceIso: String): Flow<Int>
 
+    @Query("SELECT DISTINCT card_id FROM review_logs WHERE reviewed_at >= :sinceIso")
+    fun observeReviewedCardIdsSince(sinceIso: String): Flow<List<String>>
+
     @Query("SELECT COUNT(*) FROM review_logs WHERE reviewed_at >= :sinceIso")
     suspend fun getReviewCountSince(sinceIso: String): Int
 
@@ -71,6 +74,9 @@ interface NuanceDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertReviewLogs(logs: List<ReviewLogEntity>)
+
+    @Query("UPDATE review_logs SET rating = :rating, synced = 0 WHERE id = :id")
+    suspend fun updateReviewLogRating(id: String, rating: Int)
 
     @Query("UPDATE review_logs SET synced = 1 WHERE id IN (:ids)")
     suspend fun markReviewLogsSynced(ids: List<String>)

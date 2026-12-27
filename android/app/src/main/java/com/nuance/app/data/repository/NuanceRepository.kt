@@ -1,9 +1,13 @@
 package com.nuance.app.data.repository
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import com.nuance.app.data.audio.AudioPlaybackState
 import com.nuance.app.data.audio.AudioPlayerManager
 import com.nuance.app.data.fsrs.FsrsScheduler
+import com.nuance.app.data.learn.MasteryEngine
+import com.nuance.app.data.learn.MasteryTransition
+import com.nuance.app.data.learn.ReviewSource
 import com.nuance.app.data.local.AppSettings
 import com.nuance.app.data.local.CardEntity
 import com.nuance.app.data.local.CardWithFsrs
@@ -16,22 +20,39 @@ import com.nuance.app.data.local.SettingsStore
 import com.nuance.app.data.model.Accent
 import com.nuance.app.data.model.ApplyEvaluateRequest
 import com.nuance.app.data.model.ApplyEvaluateResponse
+import com.nuance.app.data.model.FsrsStateRecord
 import com.nuance.app.data.model.HealthResponse
+import com.nuance.app.data.model.LearnExerciseType
+import com.nuance.app.data.model.LearnSessionCardInput
+import com.nuance.app.data.model.LearnSessionRequest
+import com.nuance.app.data.model.LearnSessionResponse
 import com.nuance.app.data.model.LookupCandidate
 import com.nuance.app.data.model.LookupRequest
 import com.nuance.app.data.model.LookupResponse
+import com.nuance.app.data.model.MasteryStage
 import com.nuance.app.data.model.SyncRequest
 import com.nuance.app.data.model.ThemeMode
 import com.nuance.app.data.remote.NuanceApiClient
 import com.nuance.app.worker.ReminderScheduler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 data class SyncSummary(
@@ -41,6 +62,15 @@ data class SyncSummary(
     val pushedLogs: Int,
 )
 
+@Immutable
+data class CommittedReview(
+    val preReviewState: FsrsStateRecord,
+    val updatedState: FsrsStateRecord,
+    val transition: MasteryTransition,
+    val logId: String,
+    val reviewedAtIso: String,
+)
+
 class NuanceRepository(
     private val context: Context,
     private val dao: NuanceDao,
@@ -48,8 +78,12 @@ class NuanceRepository(
     private val settingsStore: SettingsStore,
     private val tokenStore: SecureTokenStore,
     private val audioPlayer: AudioPlayerManager,
+    private val onSyncEnqueued: () -> Unit = { ReminderScheduler.enqueueSync(context) },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val isoMillisFormatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
     val cardsWithFsrs: Flow<List<CardWithFsrs>> = dao.observeActiveCardsWithFsrs()
     val settings: Flow<AppSettings> = settingsStore.settings
@@ -62,13 +96,30 @@ class NuanceRepository(
         }
     }
 
-    fun observeReviewedTodayCount(): Flow<Int> {
-        val startOfDay = LocalDate.now()
-            .atStartOfDay(ZoneId.systemDefault())
-            .toInstant()
-            .toString()
-        return dao.observeReviewCountSince(startOfDay)
+    private fun todayStartIsoFlow(): Flow<String> = flow {
+        while (true) {
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone)
+            val startOfDay = today.atStartOfDay(zone).toInstant()
+            // Always emit milliseconds so SQLite lexicographical >= includes .001-.999 timestamps.
+            emit(isoMillisFormatter.format(startOfDay))
+            val nextMidnight = today.plusDays(1).atStartOfDay(zone).toInstant()
+            val delayMs = Duration.between(Instant.now(), nextMidnight).toMillis().coerceAtLeast(0L) + 50L
+            delay(delayMs)
+        }
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeReviewedTodayCount(): Flow<Int> =
+        todayStartIsoFlow().flatMapLatest { startOfDay ->
+            dao.observeReviewCountSince(startOfDay)
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeReviewedCardIdsToday(): Flow<Set<String>> =
+        todayStartIsoFlow().flatMapLatest { startOfDay ->
+            dao.observeReviewedCardIdsSince(startOfDay).map { it.toSet() }
+        }
 
     suspend fun lookup(query: String, preferredAccent: Accent? = null): Result<LookupResponse> =
         runCatching {
@@ -111,6 +162,7 @@ class NuanceRepository(
             ipa = candidate.ipa.trim(),
             partOfSpeech = candidate.partOfSpeech.trim(),
             register = candidate.register.trim(),
+            registerLevel = candidate.registerLevel,
             nuanceVi = candidate.nuanceVi.trim(),
             exampleEn = candidate.exampleEn.trim(),
             exampleVi = candidate.exampleVi.trim(),
@@ -125,20 +177,67 @@ class NuanceRepository(
         val initialFsrs = FsrsStateEntity.fromRecord(FsrsScheduler.newState(id, now))
         dao.upsertCard(card)
         dao.upsertFsrsState(initialFsrs)
-        ReminderScheduler.enqueueSync(context)
+        onSyncEnqueued()
         return card
     }
 
     suspend fun deleteCard(cardId: String) {
         val ts = Instant.now().toString()
         dao.softDeleteCard(cardId, deletedAt = ts, updatedAt = ts)
-        ReminderScheduler.enqueueSync(context)
+        onSyncEnqueued()
     }
 
     suspend fun restoreCard(cardId: String) {
         val ts = Instant.now().toString()
         dao.restoreCard(cardId, updatedAt = ts)
-        ReminderScheduler.enqueueSync(context)
+        onSyncEnqueued()
+    }
+
+    suspend fun generateLearnSession(
+        cards: List<CardWithFsrs>,
+        audioEnabled: Boolean = true,
+    ): Result<LearnSessionResponse> = runCatching {
+        val s = settingsStore.current()
+        val token = tokenStore.getToken()
+        val payload = cards.map { item ->
+            val state = item.fsrsState
+            LearnSessionCardInput(
+                cardId = item.card.id,
+                term = item.card.term,
+                partOfSpeech = item.card.partOfSpeech,
+                register = item.card.register,
+                registerLevel = item.card.registerLevel,
+                nuanceVi = item.card.nuanceVi,
+                exampleEn = item.card.exampleEn,
+                cueVi = item.card.cueVi,
+                masteryStage = MasteryStage.fromApiValue(state?.masteryStage),
+                stageStreak = state?.stageStreak ?: 0,
+            )
+        }
+        val response = apiClient.generateLearnSession(
+            baseUrl = s.apiBaseUrl,
+            token = token,
+            request = LearnSessionRequest(
+                cards = payload,
+                preferredAccent = s.preferredAccent,
+                audioEnabled = audioEnabled,
+            ),
+        )
+        // Fire-and-forget local audio cache prefetch for listening items.
+        response.items
+            .filter { it.exerciseType.isListening && !it.audioText.isNullOrBlank() && !it.audioUrl.isNullOrBlank() }
+            .forEach { item ->
+                prefetchScope.launch {
+                    audioPlayer.prefetchFromUrl(
+                        text = item.audioText!!,
+                        accent = response.accent,
+                        audioUrl = item.audioUrl!!,
+                        baseUrl = s.apiBaseUrl,
+                        token = token,
+                    )
+                }
+            }
+        response
     }
 
     suspend fun evaluateApply(
@@ -146,6 +245,9 @@ class NuanceRepository(
         term: String,
         contextPromptVi: String,
         userSentence: String,
+        register: String? = null,
+        registerLevel: Int? = null,
+        nuanceVi: String? = null,
     ): Result<ApplyEvaluateResponse> = runCatching {
         val s = settingsStore.current()
         val token = tokenStore.getToken()
@@ -157,7 +259,93 @@ class NuanceRepository(
                 term = term,
                 contextPromptVi = contextPromptVi,
                 userSentence = userSentence.trim(),
+                register = register,
+                registerLevel = registerLevel,
+                nuanceVi = nuanceVi,
             ),
+        )
+    }
+
+    suspend fun recordReviewOutcome(
+        cardId: String,
+        mode: String,
+        exerciseType: String?,
+        rating: Int,
+        source: ReviewSource,
+        applyScore: Double? = null,
+        userSentence: String? = null,
+        aiFeedback: ApplyEvaluateResponse? = null,
+        now: Instant = Instant.now(),
+    ): CommittedReview {
+        val preReviewState = dao.getFsrsState(cardId)?.toRecord() ?: FsrsScheduler.newState(cardId, now)
+        val parsedExercise = LearnExerciseType.entries.firstOrNull { it.apiValue == exerciseType }
+        val transition = MasteryEngine.transition(
+            currentStage = MasteryStage.fromApiValue(preReviewState.masteryStage),
+            currentStreak = preReviewState.stageStreak,
+            rating = rating,
+            exerciseType = parsedExercise,
+            source = source,
+            applyScore = applyScore,
+        )
+        val scheduled = FsrsScheduler.schedule(preReviewState, rating, now).copy(
+            masteryStage = transition.newStage.apiValue,
+            stageStreak = transition.newStreak,
+        )
+        dao.upsertFsrsState(FsrsStateEntity.fromRecord(scheduled))
+
+        val logId = UUID.randomUUID().toString()
+        val reviewedAtIso = now.toString()
+        val log = ReviewLogEntity(
+            id = logId,
+            cardId = cardId,
+            mode = mode,
+            exerciseType = exerciseType,
+            rating = rating,
+            userSentence = userSentence?.trim()?.ifEmpty { null },
+            aiFeedbackJson = aiFeedback?.let { json.encodeToString(it) },
+            reviewedAt = reviewedAtIso,
+            synced = false,
+        )
+        dao.insertReviewLog(log)
+        onSyncEnqueued()
+
+        return CommittedReview(
+            preReviewState = preReviewState,
+            updatedState = scheduled,
+            transition = transition,
+            logId = logId,
+            reviewedAtIso = reviewedAtIso,
+        )
+    }
+
+    suspend fun overrideCommittedReview(
+        committed: CommittedReview,
+        newRating: Int,
+        exerciseType: LearnExerciseType?,
+        source: ReviewSource,
+        applyScore: Double? = null,
+    ): CommittedReview {
+        val reviewedAt = runCatching { Instant.parse(committed.reviewedAtIso) }.getOrDefault(Instant.now())
+        val transition = MasteryEngine.transition(
+            currentStage = MasteryStage.fromApiValue(committed.preReviewState.masteryStage),
+            currentStreak = committed.preReviewState.stageStreak,
+            rating = newRating,
+            exerciseType = exerciseType,
+            source = source,
+            applyScore = applyScore,
+        )
+        val updatedState = FsrsScheduler.schedule(committed.preReviewState, newRating, reviewedAt).copy(
+            masteryStage = transition.newStage.apiValue,
+            stageStreak = transition.newStreak,
+            updatedAt = Instant.now().toString(),
+        )
+        dao.upsertFsrsState(FsrsStateEntity.fromRecord(updatedState))
+        dao.updateReviewLogRating(committed.logId, newRating)
+        onSyncEnqueued()
+
+        return committed.copy(
+            updatedState = updatedState,
+            transition = transition,
         )
     }
 
@@ -168,29 +356,29 @@ class NuanceRepository(
         userSentence: String? = null,
         aiFeedback: ApplyEvaluateResponse? = null,
     ) {
-        val now = Instant.now()
-        val currentState = dao.getFsrsState(cardId)?.toRecord() ?: FsrsScheduler.newState(cardId, now)
-        val updatedState = FsrsScheduler.schedule(currentState, rating, now)
-        dao.upsertFsrsState(FsrsStateEntity.fromRecord(updatedState))
-
-        val log = ReviewLogEntity(
-            id = UUID.randomUUID().toString(),
+        val source = if (mode == "apply") ReviewSource.MANUAL_APPLY else ReviewSource.FLASHCARD
+        val exerciseType = if (mode == "apply") LearnExerciseType.CONTEXTUAL_APPLY.apiValue else "flashcard"
+        recordReviewOutcome(
             cardId = cardId,
             mode = mode,
+            exerciseType = exerciseType,
             rating = rating,
-            userSentence = userSentence?.trim()?.ifEmpty { null },
-            aiFeedbackJson = aiFeedback?.let { json.encodeToString(it) },
-            reviewedAt = now.toString(),
-            synced = false,
+            source = source,
+            applyScore = aiFeedback?.score,
+            userSentence = userSentence,
+            aiFeedback = aiFeedback,
         )
-        dao.insertReviewLog(log)
-        ReminderScheduler.enqueueSync(context)
     }
 
-    suspend fun playAudio(text: String, accent: Accent, cardId: String? = null) {
+    suspend fun playAudio(
+        text: String,
+        accent: Accent,
+        cardId: String? = null,
+        audioUrl: String? = null,
+    ) {
         val s = settingsStore.current()
         val token = tokenStore.getToken()
-        val key = audioPlayer.play(text, accent, s.apiBaseUrl, token)
+        val key = audioPlayer.play(text, accent, s.apiBaseUrl, token, audioUrl)
         if (key != null && cardId != null) {
             val ts = Instant.now().toString()
             if (accent == Accent.UK) {

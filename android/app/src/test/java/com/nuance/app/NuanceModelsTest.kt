@@ -1,7 +1,10 @@
 package com.nuance.app
 
 import com.nuance.app.data.model.ApplyEvaluateResponse
+import com.nuance.app.data.model.FsrsStateRecord
 import com.nuance.app.data.model.HealthResponse
+import com.nuance.app.data.model.LearnExerciseType
+import com.nuance.app.data.model.LearnSessionResponse
 import com.nuance.app.data.model.LookupMode
 import com.nuance.app.data.model.LookupResponse
 import com.nuance.app.data.model.SyncResponse
@@ -115,5 +118,50 @@ class NuanceModelsTest {
         """.trimIndent()
         val sync = json.decodeFromString<SyncResponse>(syncRaw)
         assertEquals("2026-12-26T03:07:37.520Z", sync.serverTime)
+    }
+
+    @Test
+    fun decodesLearnSessionResponseAndLegacyFsrsDefaults() {
+        val learnRaw = """
+            {
+              "sessionId": "sess-123",
+              "accent": "us",
+              "items": [
+                {
+                  "cardId": "c1",
+                  "exerciseType": "listen_choice",
+                  "sentenceEn": "Could we push back the call?",
+                  "blankedSentenceEn": "Could we ______ the call?",
+                  "sentenceVi": "Mình dời cuộc gọi được không?",
+                  "expectedAnswer": "push back",
+                  "acceptedAnswers": ["push back"],
+                  "contextPromptVi": "Đề nghị dời lịch họp",
+                  "grammarHintVi": "Nguyên mẫu sau could",
+                  "explanationVi": "Dùng tự nhiên trong công việc.",
+                  "options": [
+                    {"id":"a","labelVi":"Dời lịch","nuanceNoteVi":"Đúng nghĩa"},
+                    {"id":"b","labelVi":"Hủy bỏ","nuanceNoteVi":"Quá mạnh"},
+                    {"id":"c","labelVi":"Đẩy sớm","nuanceNoteVi":"Ngược nghĩa"},
+                    {"id":"d","labelVi":"Rời phòng","nuanceNoteVi":"Sai nghĩa"}
+                  ],
+                  "correctOptionId": "a",
+                  "audioText": "Could we push back the call?",
+                  "audioKey": "tts/us/k.mp3",
+                  "audioUrl": "/v1/audio/tts%2Fus%2Fk.mp3"
+                }
+              ],
+              "createdAt": "2026-12-27T00:00:00Z"
+            }
+        """.trimIndent()
+        val parsed = json.decodeFromString<LearnSessionResponse>(learnRaw)
+        assertEquals(LearnExerciseType.LISTEN_CHOICE, parsed.items.first().exerciseType)
+        assertEquals(4, parsed.items.first().options?.size)
+
+        val legacyFsrs = """
+            {"cardId":"c1","dueAt":"2026-12-27T00:00:00Z","stability":1.2,"difficulty":4.5,"elapsedDays":0,"scheduledDays":1,"reps":1,"lapses":0,"state":2,"updatedAt":"2026-12-27T00:00:00Z"}
+        """.trimIndent()
+        val state = json.decodeFromString<FsrsStateRecord>(legacyFsrs)
+        assertEquals("passive", state.masteryStage)
+        assertEquals(0, state.stageStreak)
     }
 }

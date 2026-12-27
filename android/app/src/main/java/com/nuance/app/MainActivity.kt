@@ -276,6 +276,9 @@ private fun ReviewTabRoute(
     val state by viewModel.reviewState.collectAsState()
     val audioState by viewModel.audioState.collectAsState()
     val preferredAccent by viewModel.preferredAccent.collectAsState()
+    val onPlayAudio = remember(viewModel) {
+        { text: String, accent: Accent, cardId: String? -> viewModel.playAudio(text, accent, cardId) }
+    }
     val onGoToLookup = remember(viewModel) {
         { viewModel.selectTab(0) }
     }
@@ -285,11 +288,25 @@ private fun ReviewTabRoute(
         audioState = audioState,
         preferredAccent = preferredAccent,
         onModeChange = viewModel::setReviewMode,
+        onStartLearnSession = viewModel::startLearnSession,
+        onSelectListenOption = viewModel::selectListenOption,
+        onLearnTypedAnswerChange = viewModel::updateLearnTypedAnswer,
+        onRequestLearnHint = viewModel::requestLearnHint,
+        onSubmitLearnTypedAnswer = viewModel::submitLearnTypedAnswer,
+        onGiveUpLearnTypedAnswer = viewModel::giveUpLearnTypedAnswer,
+        onLearnApplySentenceChange = viewModel::updateLearnApplySentence,
+        onEvaluateLearnApply = viewModel::evaluateLearnApply,
+        onMuteAudioForSession = viewModel::muteAudioForLearnSession,
+        onUnmuteAudioForSession = viewModel::unmuteAudioForLearnSession,
+        onToggleLearnOverride = viewModel::toggleLearnOverrideExpanded,
+        onOverrideLearnRating = viewModel::overrideLearnRating,
+        onAdvanceLearnCard = viewModel::advanceLearnCard,
+        onPlayLearnAudio = viewModel::playLearnAudio,
         onRevealAnswer = viewModel::revealAnswer,
         onApplySentenceChange = viewModel::updateApplySentence,
         onEvaluateApply = viewModel::evaluateApply,
         onSubmitRating = viewModel::submitReview,
-        onPlayAudio = viewModel::playAudio,
+        onPlayAudio = onPlayAudio,
         onGoToLookup = onGoToLookup,
         listState = listState,
     )
@@ -303,6 +320,9 @@ private fun VaultTabRoute(
     val state by viewModel.vaultState.collectAsState()
     val audioState by viewModel.audioState.collectAsState()
     val preferredAccent by viewModel.preferredAccent.collectAsState()
+    val onPlayAudio = remember(viewModel) {
+        { text: String, accent: Accent, cardId: String? -> viewModel.playAudio(text, accent, cardId) }
+    }
 
     VaultScreen(
         state = state,
@@ -311,7 +331,7 @@ private fun VaultTabRoute(
         onSearchChange = viewModel::updateVaultQuery,
         onSelectTag = viewModel::selectVaultTag,
         onOpenCard = viewModel::openVaultCard,
-        onPlayAudio = viewModel::playAudio,
+        onPlayAudio = onPlayAudio,
         onPracticeApply = viewModel::practiceCardInApply,
         onDeleteCard = viewModel::deleteCard,
         listState = listState,

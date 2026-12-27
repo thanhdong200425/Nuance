@@ -28,12 +28,20 @@ import com.nuance.app.data.local.FsrsStateEntity
 import com.nuance.app.data.model.Accent
 import com.nuance.app.data.model.ApplyEvaluateResponse
 import com.nuance.app.data.model.HealthResponse
+import com.nuance.app.data.model.LearnExerciseItem
+import com.nuance.app.data.model.LearnExerciseOption
+import com.nuance.app.data.model.LearnExerciseType
 import com.nuance.app.data.model.LookupCandidate
 import com.nuance.app.data.model.LookupMode
 import com.nuance.app.data.model.LookupResponse
+import com.nuance.app.data.model.MasteryStage
 import com.nuance.app.data.model.SituationSentence
 import com.nuance.app.data.model.ThemeMode
+import com.nuance.app.ui.LearnPhase
+import com.nuance.app.ui.LearnQueueEntry
+import com.nuance.app.ui.LearnSessionUiState
 import com.nuance.app.ui.LookupUiState
+import com.nuance.app.ui.PromotedWordSummary
 import com.nuance.app.ui.ReviewTabMode
 import com.nuance.app.ui.ReviewUiState
 import com.nuance.app.ui.SettingsUiState
@@ -329,9 +337,9 @@ class NuanceScreenshotTest {
         darkTheme = false,
     ) {
         PreviewPhoneShell(selectedTab = 1, dueCount = 3) {
-            ReviewScreen(
+            PreviewReviewScreen(
                 state = ReviewUiState(
-                    mode = ReviewTabMode.QUICK,
+                    mode = ReviewTabMode.FLASHCARD,
                     currentCard = sampleCards.first(),
                     dueCount = 3,
                     reviewedToday = 4,
@@ -344,15 +352,6 @@ class NuanceScreenshotTest {
                         4 to "14 ngày",
                     ),
                 ),
-                audioState = AudioPlaybackState(),
-                preferredAccent = Accent.US,
-                onModeChange = {},
-                onRevealAnswer = {},
-                onApplySentenceChange = {},
-                onEvaluateApply = {},
-                onSubmitRating = {},
-                onPlayAudio = { _, _, _ -> },
-                onGoToLookup = {},
             )
         }
     }
@@ -363,7 +362,7 @@ class NuanceScreenshotTest {
         darkTheme = false,
     ) {
         PreviewPhoneShell(selectedTab = 1, dueCount = 3) {
-            ReviewScreen(
+            PreviewReviewScreen(
                 state = ReviewUiState(
                     mode = ReviewTabMode.APPLY,
                     currentCard = sampleCards.first(),
@@ -387,17 +386,164 @@ class NuanceScreenshotTest {
                         4 to "14 ngày",
                     ),
                 ),
-                audioState = AudioPlaybackState(),
-                preferredAccent = Accent.US,
-                onModeChange = {},
-                onRevealAnswer = {},
-                onApplySentenceChange = {},
-                onEvaluateApply = {},
-                onSubmitRating = {},
-                onPlayAudio = { _, _, _ -> },
-                onGoToLookup = {},
             )
         }
+    }
+
+    @Test
+    fun capture11ReviewLearnListenLight() = capture(
+        file = "11_review_learn_listen_light.png",
+        darkTheme = false,
+    ) {
+        val sampleItem = LearnExerciseItem(
+            cardId = "c1",
+            exerciseType = LearnExerciseType.LISTEN_CHOICE,
+            sentenceEn = "Switching to automatic billing made our monthly close hassle-free.",
+            blankedSentenceEn = "Switching to automatic billing made our monthly close ______.",
+            sentenceVi = "Chuyển sang thanh toán tự động giúp chốt sổ hàng tháng gọn nhẹ hẳn.",
+            expectedAnswer = "hassle-free",
+            acceptedAnswers = listOf("hassle-free"),
+            contextPromptVi = "Khen quy trình chốt sổ không còn thủ tục rườm rà",
+            grammarHintVi = "Tính từ ghép có dấu gạch nối",
+            explanationVi = "Dùng khi nhấn mạnh không phát sinh phiền phức hay thao tác rườm rà.",
+            options = listOf(
+                LearnExerciseOption("a", "Gọn nhẹ, không rườm rà", "Đúng sắc thái dịch vụ/quy trình"),
+                LearnExerciseOption("b", "Miễn phí hoàn toàn", "Nhầm sang 'free of charge'"),
+                LearnExerciseOption("c", "Tốn nhiều công sức", "Ngược nghĩa"),
+                LearnExerciseOption("d", "Trang trọng kiểu hợp đồng", "Lệch register"),
+            ),
+            correctOptionId = "a",
+            audioText = "Switching to automatic billing made our monthly close hassle-free.",
+        )
+        PreviewPhoneShell(selectedTab = 1, dueCount = 5) {
+            PreviewReviewScreen(
+                state = ReviewUiState(
+                    mode = ReviewTabMode.LEARN,
+                    dueCount = 5,
+                    reviewedToday = 2,
+                    dailyCap = 15,
+                    learn = LearnSessionUiState(
+                        phase = LearnPhase.ACTIVE,
+                        accent = Accent.US,
+                        queue = listOf(
+                            LearnQueueEntry(
+                                card = sampleCards.first(),
+                                item = sampleItem,
+                                effectiveType = LearnExerciseType.LISTEN_CHOICE,
+                            ),
+                        ),
+                        currentIndex = 0,
+                        totalInitialCards = 5,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun capture12ReviewLearnTypingGrammarRetryLight() = capture(
+        file = "12_review_learn_typing_grammar_retry_light.png",
+        darkTheme = false,
+    ) {
+        val sampleItem = LearnExerciseItem(
+            cardId = "c2",
+            exerciseType = LearnExerciseType.TYPING_CLOZE,
+            sentenceEn = "We pushed back the product launch until next Tuesday.",
+            blankedSentenceEn = "We ______ the product launch until next Tuesday.",
+            sentenceVi = "Chúng tôi đã dời lịch ra mắt sản phẩm sang thứ Ba tới.",
+            expectedAnswer = "pushed back",
+            acceptedAnswers = listOf("pushed back"),
+            contextPromptVi = "Thông báo với nhóm về việc đã dời lịch ra mắt sang tuần sau",
+            grammarHintVi = "Chia quá khứ đơn vì sự việc đã quyết định",
+            explanationVi = "‘Push back’ rất tự nhiên trong email/cuộc họp nội bộ.",
+        )
+        PreviewPhoneShell(selectedTab = 1, dueCount = 5) {
+            PreviewReviewScreen(
+                state = ReviewUiState(
+                    mode = ReviewTabMode.LEARN,
+                    dueCount = 5,
+                    reviewedToday = 3,
+                    dailyCap = 15,
+                    learn = LearnSessionUiState(
+                        phase = LearnPhase.ACTIVE,
+                        accent = Accent.US,
+                        queue = listOf(
+                            LearnQueueEntry(
+                                card = sampleCards[1].copy(
+                                    fsrsState = sampleCards[1].fsrsState?.copy(
+                                        masteryStage = "prompted",
+                                        stageStreak = 0,
+                                    ),
+                                ),
+                                item = sampleItem,
+                                effectiveType = LearnExerciseType.TYPING_CLOZE,
+                            ),
+                        ),
+                        currentIndex = 0,
+                        totalInitialCards = 5,
+                        typedAnswer = "push back",
+                        grammarRetryUsed = true,
+                        grammarRetryPrompt = "Bạn gõ đúng từ gốc rồi! Nhưng cần chia đúng ngữ pháp: Chia quá khứ đơn vì sự việc đã quyết định",
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun capture13ReviewLearnSummaryLight() = capture(
+        file = "13_review_learn_summary_light.png",
+        darkTheme = false,
+    ) {
+        PreviewPhoneShell(selectedTab = 1, dueCount = 4) {
+            PreviewReviewScreen(
+                state = ReviewUiState(
+                    mode = ReviewTabMode.LEARN,
+                    dueCount = 4,
+                    reviewedToday = 5,
+                    dailyCap = 15,
+                    learn = LearnSessionUiState(
+                        phase = LearnPhase.SUMMARY,
+                        totalInitialCards = 5,
+                        firstTryCorrectCount = 4,
+                        promotedWords = listOf(
+                            PromotedWordSummary("c1", "hassle-free", MasteryStage.PROMPTED),
+                            PromotedWordSummary("c2", "double-booked", MasteryStage.ACTIVE),
+                        ),
+                        hasMoreDueAfterBatch = true,
+                    ),
+                ),
+            )
+        }
+    }
+
+    @Composable
+    private fun PreviewReviewScreen(state: ReviewUiState) {
+        ReviewScreen(
+            state = state,
+            audioState = AudioPlaybackState(),
+            preferredAccent = Accent.US,
+            onModeChange = {},
+            onStartLearnSession = {},
+            onSelectListenOption = {},
+            onLearnTypedAnswerChange = {},
+            onRequestLearnHint = {},
+            onSubmitLearnTypedAnswer = {},
+            onGiveUpLearnTypedAnswer = {},
+            onLearnApplySentenceChange = {},
+            onEvaluateLearnApply = {},
+            onMuteAudioForSession = {},
+            onToggleLearnOverride = {},
+            onOverrideLearnRating = {},
+            onAdvanceLearnCard = {},
+            onPlayLearnAudio = { _, _ -> },
+            onRevealAnswer = {},
+            onApplySentenceChange = {},
+            onEvaluateApply = {},
+            onSubmitRating = {},
+            onPlayAudio = { _, _, _ -> },
+            onGoToLookup = {},
+        )
     }
 
     @Test

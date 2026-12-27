@@ -42,12 +42,15 @@ interface FsrsRow {
   state: 0 | 1 | 2 | 3;
   last_review_at: string | null;
   updated_at: string;
+  mastery_stage: "passive" | "prompted" | "active";
+  stage_streak: number;
 }
 
 interface ReviewLogRow {
   id: string;
   card_id: string;
   mode: "recall" | "cloze" | "apply";
+  exercise_type: string | null;
   rating: 1 | 2 | 3 | 4;
   user_sentence: string | null;
   ai_feedback_json: string | null;
@@ -97,6 +100,8 @@ function mapFsrsRow(row: FsrsRow): FsrsStateRecord {
     state: row.state,
     lastReviewAt: row.last_review_at,
     updatedAt: row.updated_at,
+    masteryStage: row.mastery_stage ?? "passive",
+    stageStreak: row.stage_streak ?? 0,
   };
 }
 
@@ -105,6 +110,7 @@ function mapReviewLogRow(row: ReviewLogRow): ReviewLogRecord {
     id: row.id,
     cardId: row.card_id,
     mode: row.mode,
+    exerciseType: row.exercise_type,
     rating: row.rating,
     userSentence: row.user_sentence,
     aiFeedbackJson: row.ai_feedback_json,
@@ -180,50 +186,95 @@ syncRoute.post("/", async (c) => {
   }
 
   for (const state of upsertedFsrsStates) {
-    statements.push(
-      c.env.DB.prepare(
-        `INSERT INTO fsrs_states (
-          card_id, due_at, stability, difficulty, elapsed_days, scheduled_days,
-          reps, lapses, state, last_review_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(card_id) DO UPDATE SET
-          due_at = excluded.due_at,
-          stability = excluded.stability,
-          difficulty = excluded.difficulty,
-          elapsed_days = excluded.elapsed_days,
-          scheduled_days = excluded.scheduled_days,
-          reps = excluded.reps,
-          lapses = excluded.lapses,
-          state = excluded.state,
-          last_review_at = excluded.last_review_at,
-          updated_at = excluded.updated_at
-        WHERE excluded.updated_at > fsrs_states.updated_at`,
-      ).bind(
-        state.cardId,
-        state.dueAt,
-        state.stability,
-        state.difficulty,
-        state.elapsedDays,
-        state.scheduledDays,
-        state.reps,
-        state.lapses,
-        state.state,
-        state.lastReviewAt ?? null,
-        state.updatedAt,
-      ),
-    );
+    if (state.masteryStage !== undefined) {
+      statements.push(
+        c.env.DB.prepare(
+          `INSERT INTO fsrs_states (
+            card_id, due_at, stability, difficulty, elapsed_days, scheduled_days,
+            reps, lapses, state, last_review_at, updated_at, mastery_stage, stage_streak
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(card_id) DO UPDATE SET
+            due_at = excluded.due_at,
+            stability = excluded.stability,
+            difficulty = excluded.difficulty,
+            elapsed_days = excluded.elapsed_days,
+            scheduled_days = excluded.scheduled_days,
+            reps = excluded.reps,
+            lapses = excluded.lapses,
+            state = excluded.state,
+            last_review_at = excluded.last_review_at,
+            updated_at = excluded.updated_at,
+            mastery_stage = excluded.mastery_stage,
+            stage_streak = excluded.stage_streak
+          WHERE excluded.updated_at > fsrs_states.updated_at`,
+        ).bind(
+          state.cardId,
+          state.dueAt,
+          state.stability,
+          state.difficulty,
+          state.elapsedDays,
+          state.scheduledDays,
+          state.reps,
+          state.lapses,
+          state.state,
+          state.lastReviewAt ?? null,
+          state.updatedAt,
+          state.masteryStage,
+          state.stageStreak ?? 0,
+        ),
+      );
+    } else {
+      // Legacy clients (e.g. current macOS) omit masteryStage/stageStreak.
+      // Omitting them lets SQLite defaults apply on INSERT and preserves server mastery on UPDATE.
+      statements.push(
+        c.env.DB.prepare(
+          `INSERT INTO fsrs_states (
+            card_id, due_at, stability, difficulty, elapsed_days, scheduled_days,
+            reps, lapses, state, last_review_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(card_id) DO UPDATE SET
+            due_at = excluded.due_at,
+            stability = excluded.stability,
+            difficulty = excluded.difficulty,
+            elapsed_days = excluded.elapsed_days,
+            scheduled_days = excluded.scheduled_days,
+            reps = excluded.reps,
+            lapses = excluded.lapses,
+            state = excluded.state,
+            last_review_at = excluded.last_review_at,
+            updated_at = excluded.updated_at
+          WHERE excluded.updated_at > fsrs_states.updated_at`,
+        ).bind(
+          state.cardId,
+          state.dueAt,
+          state.stability,
+          state.difficulty,
+          state.elapsedDays,
+          state.scheduledDays,
+          state.reps,
+          state.lapses,
+          state.state,
+          state.lastReviewAt ?? null,
+          state.updatedAt,
+        ),
+      );
+    }
   }
 
   for (const log of newReviewLogs) {
     statements.push(
       c.env.DB.prepare(
-        `INSERT OR IGNORE INTO review_logs (
-          id, card_id, mode, rating, user_sentence, ai_feedback_json, reviewed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO review_logs (
+          id, card_id, mode, exercise_type, rating, user_sentence, ai_feedback_json, reviewed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          rating = excluded.rating,
+          exercise_type = COALESCE(excluded.exercise_type, review_logs.exercise_type)`,
       ).bind(
         log.id,
         log.cardId,
         log.mode,
+        log.exerciseType ?? null,
         log.rating,
         log.userSentence ?? null,
         log.aiFeedbackJson ?? null,

@@ -51,11 +51,50 @@ data class LookupRequest(
 
 @Immutable
 @Serializable
+enum class MasteryStage(val apiValue: String, val labelVi: String) {
+    @SerialName("passive")
+    PASSIVE("passive", "Thụ động"),
+
+    @SerialName("prompted")
+    PROMPTED("prompted", "Gợi nhớ"),
+
+    @SerialName("active")
+    ACTIVE("active", "Chủ động");
+
+    companion object {
+        fun fromApiValue(value: String?): MasteryStage =
+            entries.firstOrNull { it.apiValue == value?.trim()?.lowercase() } ?: PASSIVE
+    }
+}
+
+@Serializable
+enum class LearnExerciseType(val apiValue: String) {
+    @SerialName("listen_choice")
+    LISTEN_CHOICE("listen_choice"),
+
+    @SerialName("guided_cloze")
+    GUIDED_CLOZE("guided_cloze"),
+
+    @SerialName("typing_cloze")
+    TYPING_CLOZE("typing_cloze"),
+
+    @SerialName("listen_type")
+    LISTEN_TYPE("listen_type"),
+
+    @SerialName("contextual_apply")
+    CONTEXTUAL_APPLY("contextual_apply");
+
+    val isListening: Boolean
+        get() = this == LISTEN_CHOICE || this == LISTEN_TYPE
+}
+
+@Serializable
 data class LookupCandidate(
     val term: String,
     val ipa: String,
     val partOfSpeech: String,
     val register: String,
+    val registerLevel: Int? = null,
     val nuanceVi: String,
     val exampleEn: String,
     val exampleVi: String,
@@ -91,6 +130,9 @@ data class ApplyEvaluateRequest(
     val term: String,
     val contextPromptVi: String,
     val userSentence: String,
+    val register: String? = null,
+    val registerLevel: Int? = null,
+    val nuanceVi: String? = null,
 )
 
 @Immutable
@@ -103,6 +145,64 @@ data class ApplyEvaluateResponse(
     val explanationVi: String,
     val polishedEn: String,
     val recommendedRating: Int,
+)
+
+@Serializable
+data class LearnSessionCardInput(
+    val cardId: String,
+    val term: String,
+    val partOfSpeech: String = "",
+    val register: String = "",
+    val registerLevel: Int? = null,
+    val nuanceVi: String,
+    val exampleEn: String = "",
+    val cueVi: String = "",
+    val masteryStage: MasteryStage = MasteryStage.PASSIVE,
+    val stageStreak: Int = 0,
+)
+
+@Serializable
+data class LearnSessionRequest(
+    val cards: List<LearnSessionCardInput>,
+    val preferredAccent: Accent = Accent.US,
+    val audioEnabled: Boolean = true,
+)
+
+@Immutable
+@Serializable
+data class LearnExerciseOption(
+    val id: String,
+    val labelVi: String,
+    val nuanceNoteVi: String = "",
+)
+
+@Immutable
+@Serializable
+data class LearnExerciseItem(
+    val cardId: String,
+    val exerciseType: LearnExerciseType,
+    val sentenceEn: String,
+    val blankedSentenceEn: String,
+    val sentenceVi: String,
+    val expectedAnswer: String,
+    val acceptedAnswers: List<String> = emptyList(),
+    val contextPromptVi: String,
+    val grammarHintVi: String = "",
+    val explanationVi: String,
+    val options: List<LearnExerciseOption>? = null,
+    val correctOptionId: String? = null,
+    val audioText: String? = null,
+    val audioKey: String? = null,
+    val audioUrl: String? = null,
+)
+
+@Immutable
+@Serializable
+data class LearnSessionResponse(
+    val sessionId: String,
+    val accent: Accent,
+    val items: List<LearnExerciseItem>,
+    val createdAt: String,
 )
 
 @Serializable
@@ -128,6 +228,7 @@ data class CardRecord(
     val ipa: String,
     val partOfSpeech: String,
     val register: String,
+    val registerLevel: Int? = null,
     val nuanceVi: String,
     val exampleEn: String,
     val exampleVi: String,
@@ -156,6 +257,8 @@ data class FsrsStateRecord(
     val state: Int,
     val lastReviewAt: String? = null,
     val updatedAt: String,
+    val masteryStage: String = "passive",
+    val stageStreak: Int = 0,
 )
 
 @Immutable
@@ -164,6 +267,7 @@ data class ReviewLogRecord(
     val id: String,
     val cardId: String,
     val mode: String,
+    val exerciseType: String? = null,
     val rating: Int,
     val userSentence: String? = null,
     val aiFeedbackJson: String? = null,
