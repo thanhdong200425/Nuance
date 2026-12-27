@@ -34,14 +34,15 @@ class AudioPlayerManager(
     val state: StateFlow<AudioPlaybackState> = _state.asStateFlow()
 
     /**
-     * Plays cached MP3 offline if present; otherwise fetches from backend (ElevenLabs + R2 cache),
-     * persists locally, and plays. Returns the backend audioKey when fetched.
+     * Plays cached MP3 offline if present; otherwise downloads from [audioUrl] if supplied
+     * or fetches via /v1/tts, persists locally, and plays.
      */
     suspend fun play(
         text: String,
         accent: Accent,
         baseUrl: String,
         token: String,
+        audioUrl: String? = null,
     ): String? {
         val normalized = text.trim()
         if (normalized.isEmpty()) return null
@@ -59,13 +60,18 @@ class AudioPlayerManager(
         try {
             if (!file.exists() || file.length() == 0L) {
                 _state.value = AudioPlaybackState(loadingKey = playbackKey)
-                val tts = apiClient.fetchTts(
-                    baseUrl = baseUrl,
-                    token = token,
-                    request = com.nuance.app.data.model.TtsRequest(text = normalized, accent = accent),
-                )
-                fetchedAudioKey = tts.audioKey
-                val bytes = apiClient.downloadAudio(baseUrl, token, tts.audioUrl)
+                val targetUrl = if (!audioUrl.isNullOrBlank()) {
+                    audioUrl
+                } else {
+                    val tts = apiClient.fetchTts(
+                        baseUrl = baseUrl,
+                        token = token,
+                        request = com.nuance.app.data.model.TtsRequest(text = normalized, accent = accent),
+                    )
+                    fetchedAudioKey = tts.audioKey
+                    tts.audioUrl
+                }
+                val bytes = apiClient.downloadAudio(baseUrl, token, targetUrl)
                 withContext(Dispatchers.IO) {
                     val tmp = File(file.parentFile, "${file.name}.tmp")
                     tmp.writeBytes(bytes)
@@ -99,6 +105,31 @@ class AudioPlayerManager(
             )
         }
         return fetchedAudioKey
+    }
+
+    /**
+     * Downloads a pre-warmed audio file into the local cache without starting playback.
+     */
+    suspend fun prefetchFromUrl(
+        text: String,
+        accent: Accent,
+        audioUrl: String,
+        baseUrl: String,
+        token: String,
+    ) {
+        val normalized = text.trim()
+        if (normalized.isEmpty() || audioUrl.isBlank()) return
+        val file = cacheFileFor(normalized, accent)
+        if (file.exists() && file.length() > 0L) return
+
+        runCatching {
+            val bytes = apiClient.downloadAudio(baseUrl, token, audioUrl)
+            withContext(Dispatchers.IO) {
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                tmp.writeBytes(bytes)
+                tmp.renameTo(file)
+            }
+        }
     }
 
     fun stop() {

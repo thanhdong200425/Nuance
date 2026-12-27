@@ -3,6 +3,8 @@ package com.nuance.app.data.remote
 import com.nuance.app.data.model.ApplyEvaluateRequest
 import com.nuance.app.data.model.ApplyEvaluateResponse
 import com.nuance.app.data.model.HealthResponse
+import com.nuance.app.data.model.LearnSessionRequest
+import com.nuance.app.data.model.LearnSessionResponse
 import com.nuance.app.data.model.LookupRequest
 import com.nuance.app.data.model.LookupResponse
 import com.nuance.app.data.model.SyncRequest
@@ -62,6 +64,16 @@ class NuanceApiClient(
         request: ApplyEvaluateRequest,
     ): ApplyEvaluateResponse = postJson(
         url = normalizeBaseUrl(baseUrl) + "/v1/apply/evaluate",
+        token = requireToken(token),
+        payload = json.encodeToString(request),
+    )
+
+    suspend fun generateLearnSession(
+        baseUrl: String,
+        token: String,
+        request: LearnSessionRequest,
+    ): LearnSessionResponse = postJson(
+        url = normalizeBaseUrl(baseUrl) + "/v1/learn/session",
         token = requireToken(token),
         payload = json.encodeToString(request),
     )

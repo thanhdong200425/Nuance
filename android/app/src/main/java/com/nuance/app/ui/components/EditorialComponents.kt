@@ -59,6 +59,7 @@ import com.nuance.app.data.audio.AudioPlaybackState
 import com.nuance.app.data.model.Accent
 import com.nuance.app.data.model.LookupCandidate
 import com.nuance.app.data.model.LookupMode
+import com.nuance.app.data.model.MasteryStage
 import com.nuance.app.data.model.SituationSentence
 
 @Composable
@@ -119,6 +120,51 @@ fun ModeBadge(mode: LookupMode, modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.SemiBold,
         )
+    }
+}
+
+@Composable
+fun MasteryStageBadge(
+    stage: MasteryStage,
+    streak: Int,
+    modifier: Modifier = Modifier,
+    showStreakDots: Boolean = true,
+) {
+    val (bg, fg) = when (stage) {
+        MasteryStage.PASSIVE -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+        MasteryStage.PROMPTED -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary
+        MasteryStage.ACTIVE -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.secondary
+    }
+    val clampedStreak = streak.coerceIn(0, 2)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = stage.labelVi,
+                style = MaterialTheme.typography.labelSmall,
+                color = fg,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (showStreakDots && stage != MasteryStage.ACTIVE) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    repeat(2) { index ->
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(if (index < clampedStreak) fg else fg.copy(alpha = 0.25f)),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

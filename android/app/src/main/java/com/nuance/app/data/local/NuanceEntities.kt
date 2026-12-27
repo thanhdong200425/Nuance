@@ -25,6 +25,7 @@ data class CardEntity(
     val ipa: String,
     @ColumnInfo(name = "part_of_speech") val partOfSpeech: String,
     val register: String,
+    @ColumnInfo(name = "register_level") val registerLevel: Int? = null,
     @ColumnInfo(name = "nuance_vi") val nuanceVi: String,
     @ColumnInfo(name = "example_en") val exampleEn: String,
     @ColumnInfo(name = "example_vi") val exampleVi: String,
@@ -47,6 +48,7 @@ data class CardEntity(
         ipa = ipa,
         partOfSpeech = partOfSpeech,
         register = register,
+        registerLevel = registerLevel,
         nuanceVi = nuanceVi,
         exampleEn = exampleEn,
         exampleVi = exampleVi,
@@ -68,6 +70,7 @@ data class CardEntity(
             ipa = record.ipa,
             partOfSpeech = record.partOfSpeech,
             register = record.register,
+            registerLevel = record.registerLevel,
             nuanceVi = record.nuanceVi,
             exampleEn = record.exampleEn,
             exampleVi = record.exampleVi,
@@ -111,6 +114,8 @@ data class FsrsStateEntity(
     val state: Int = 0,
     @ColumnInfo(name = "last_review_at") val lastReviewAt: String? = null,
     @ColumnInfo(name = "updated_at") val updatedAt: String,
+    @ColumnInfo(name = "mastery_stage", defaultValue = "'passive'") val masteryStage: String = "passive",
+    @ColumnInfo(name = "stage_streak", defaultValue = "0") val stageStreak: Int = 0,
 ) {
     fun toRecord(): FsrsStateRecord = FsrsStateRecord(
         cardId = cardId,
@@ -124,6 +129,8 @@ data class FsrsStateEntity(
         state = state,
         lastReviewAt = lastReviewAt,
         updatedAt = updatedAt,
+        masteryStage = masteryStage,
+        stageStreak = stageStreak,
     )
 
     companion object {
@@ -139,6 +146,8 @@ data class FsrsStateEntity(
             state = record.state,
             lastReviewAt = record.lastReviewAt,
             updatedAt = record.updatedAt,
+            masteryStage = record.masteryStage,
+            stageStreak = record.stageStreak,
         )
     }
 }
@@ -162,6 +171,7 @@ data class ReviewLogEntity(
     @PrimaryKey val id: String,
     @ColumnInfo(name = "card_id") val cardId: String,
     val mode: String,
+    @ColumnInfo(name = "exercise_type") val exerciseType: String? = null,
     val rating: Int,
     @ColumnInfo(name = "user_sentence") val userSentence: String? = null,
     @ColumnInfo(name = "ai_feedback_json") val aiFeedbackJson: String? = null,
@@ -172,6 +182,7 @@ data class ReviewLogEntity(
         id = id,
         cardId = cardId,
         mode = mode,
+        exerciseType = exerciseType,
         rating = rating,
         userSentence = userSentence,
         aiFeedbackJson = aiFeedbackJson,
@@ -184,6 +195,7 @@ data class ReviewLogEntity(
                 id = record.id,
                 cardId = record.cardId,
                 mode = record.mode,
+                exerciseType = record.exerciseType,
                 rating = record.rating,
                 userSentence = record.userSentence,
                 aiFeedbackJson = record.aiFeedbackJson,

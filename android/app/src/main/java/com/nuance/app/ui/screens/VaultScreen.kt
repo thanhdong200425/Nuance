@@ -48,11 +48,13 @@ import com.nuance.app.data.audio.AudioPlaybackState
 import com.nuance.app.data.fsrs.FsrsScheduler
 import com.nuance.app.data.local.CardWithFsrs
 import com.nuance.app.data.model.Accent
+import com.nuance.app.data.model.MasteryStage
 import com.nuance.app.ui.VaultUiState
 import com.nuance.app.ui.components.AccentAudioPill
 import com.nuance.app.ui.components.EditorialCard
 import com.nuance.app.ui.components.IpaMetadataLine
 import com.nuance.app.ui.components.LiquidScrollableTagBar
+import com.nuance.app.ui.components.MasteryStageBadge
 import com.nuance.app.ui.components.NuanceIcon
 import com.nuance.app.ui.components.NuanceIcons
 import com.nuance.app.ui.components.TagChip
@@ -246,7 +248,16 @@ fun VaultScreen(
                             metadata = "${selected.card.partOfSpeech} · ${selected.card.register}",
                         )
                     }
-                    DueStatusBadge(item = selected, now = now)
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        DueStatusBadge(item = selected, now = now)
+                        MasteryStageBadge(
+                            stage = MasteryStage.fromApiValue(selected.fsrsState?.masteryStage),
+                            streak = selected.fsrsState?.stageStreak ?: 0,
+                        )
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -232,7 +233,7 @@ class NuanceMotionTest {
     fun reviewScreenSwitchesModeAndRevealsAnswer() {
         var uiState by mutableStateOf(
             ReviewUiState(
-                mode = ReviewTabMode.QUICK,
+                mode = ReviewTabMode.FLASHCARD,
                 currentCard = sampleCard,
                 dueCount = 1,
                 reviewedToday = 0,
@@ -249,6 +250,19 @@ class NuanceMotionTest {
                     audioState = AudioPlaybackState(),
                     preferredAccent = Accent.US,
                     onModeChange = { uiState = uiState.copy(mode = it, isAnswerRevealed = false) },
+                    onStartLearnSession = {},
+                    onSelectListenOption = {},
+                    onLearnTypedAnswerChange = {},
+                    onRequestLearnHint = {},
+                    onSubmitLearnTypedAnswer = {},
+                    onGiveUpLearnTypedAnswer = {},
+                    onLearnApplySentenceChange = {},
+                    onEvaluateLearnApply = {},
+                    onMuteAudioForSession = {},
+                    onToggleLearnOverride = {},
+                    onOverrideLearnRating = {},
+                    onAdvanceLearnCard = {},
+                    onPlayLearnAudio = { _, _ -> },
                     onRevealAnswer = { uiState = uiState.copy(isAnswerRevealed = true) },
                     onApplySentenceChange = {},
                     onEvaluateApply = {},
@@ -264,7 +278,9 @@ class NuanceMotionTest {
         composeRule.onNodeWithText("Quên").assertIsDisplayed()
         composeRule.onNodeWithText("Tốt").assertIsDisplayed()
 
-        composeRule.onNodeWithText("Thực hành (Apply)").performClick()
+        composeRule.onNodeWithContentDescription("Chuyển chế độ ôn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Apply · Tự đặt câu").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Chấm câu với AI").assertIsDisplayed()
     }
