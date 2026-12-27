@@ -112,26 +112,41 @@ enum SyncService {
                     state: record.state,
                     lastReviewAt: record.lastReviewAt,
                     updatedAt: record.updatedAt,
+                    masteryStage: record.masteryStage,
+                    stageStreak: record.stageStreak,
                     needsSync: false
                 )
                 context.insert(state)
             }
         }
 
-        let existingLogs = Set(try context.fetch(FetchDescriptor<ReviewLogEntity>()).map(\.id))
-        for record in response.reviewLogs where !existingLogs.contains(record.id) {
-            context.insert(
-                ReviewLogEntity(
-                    id: record.id,
-                    cardId: record.cardId,
-                    mode: record.mode,
-                    rating: record.rating,
-                    userSentence: record.userSentence,
-                    aiFeedbackJson: record.aiFeedbackJson,
-                    reviewedAt: record.reviewedAt,
-                    synced: true
+        let existingLogs = Dictionary(
+            try context.fetch(FetchDescriptor<ReviewLogEntity>()).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for record in response.reviewLogs {
+            if let local = existingLogs[record.id] {
+                if local.synced {
+                    local.rating = record.rating
+                    if let exerciseType = record.exerciseType {
+                        local.exerciseType = exerciseType
+                    }
+                }
+            } else {
+                context.insert(
+                    ReviewLogEntity(
+                        id: record.id,
+                        cardId: record.cardId,
+                        mode: record.mode,
+                        exerciseType: record.exerciseType,
+                        rating: record.rating,
+                        userSentence: record.userSentence,
+                        aiFeedbackJson: record.aiFeedbackJson,
+                        reviewedAt: record.reviewedAt,
+                        synced: true
+                    )
                 )
-            )
+            }
         }
     }
 

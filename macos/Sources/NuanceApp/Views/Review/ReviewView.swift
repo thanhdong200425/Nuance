@@ -8,32 +8,91 @@ struct ReviewView: View {
     @Query private var states: [FsrsStateEntity]
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let target = applyTargetCard {
+        VStack(spacing: 12) {
+            HStack(spacing: 14) {
                 ReviewProgress(done: session.reviewedTodayCount, left: session.reviewQueue.count)
-                ApplyModeView(card: target, fsrsState: state(for: target.id), onFinished: leaveApply)
-                    .id(target.id)
-            } else if let card = currentCard, let state = state(for: card.id) {
-                ReviewProgress(done: session.reviewedTodayCount, left: session.reviewQueue.count)
-                FlashCardView(card: card, state: state, hasMore: session.reviewQueue.count > 1) {
-                    session.practiceCardInApply(cardId: card.id)
+                Menu {
+                    modeMenuButton("Learn · Thích ứng", mode: .learn)
+                    modeMenuButton("Flashcard · Ôn nhanh", mode: .flashcard)
+                    modeMenuButton("Apply · Tự đặt câu", mode: .apply)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(WarmEditorialTheme.muted)
                 }
-                // `reps` is part of the identity: a card in learning can come back right after itself.
-                .id("\(card.id)-\(state.reps)-\(state.lapses)")
-            } else {
-                ReviewDoneView(hasReviewed: session.reviewedTodayCount > 0)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Chuyển chế độ ôn")
+                .accessibilityLabel("Chuyển chế độ ôn")
+            }
+            .frame(maxWidth: 620)
+
+            if session.reviewMode != .learn {
+                HStack {
+                    Text(session.reviewMode == .flashcard ? "Chế độ Flashcard" : "Chế độ Apply")
+                        .font(WarmEditorialTheme.bodyFont(size: 12, weight: .semibold))
+                        .foregroundStyle(WarmEditorialTheme.muted)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            WarmEditorialTheme.sunk,
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                    Spacer()
+                    Button("Về Learn") {
+                        session.setReviewMode(.learn)
+                    }
+                    .buttonStyle(.plain)
+                    .font(WarmEditorialTheme.bodyFont(size: 13, weight: .semibold))
+                    .foregroundStyle(WarmEditorialTheme.saved)
+                }
+                .frame(maxWidth: 620)
+            }
+
+            switch session.reviewMode {
+            case .learn:
+                LearnModeView()
+            case .apply:
+                if let target = applyTargetCard ?? currentCard {
+                    ApplyModeView(card: target, fsrsState: state(for: target.id), onFinished: leaveApply)
+                        .id(target.id)
+                } else {
+                    ReviewDoneView(hasReviewed: session.reviewedTodayCount > 0)
+                }
+            case .flashcard:
+                if let card = currentCard, let state = state(for: card.id) {
+                    FlashCardView(card: card, state: state, hasMore: session.reviewQueue.count > 1) {
+                        session.practiceCardInApply(cardId: card.id)
+                    }
+                    // `reps` is part of the identity: a card in learning can come back right after itself.
+                    .id("\(card.id)-\(state.reps)-\(state.lapses)")
+                } else {
+                    ReviewDoneView(hasReviewed: session.reviewedTodayCount > 0)
+                }
             }
         }
         .padding(.horizontal, 40)
         .padding(.top, 18)
         .padding(.bottom, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { session.refreshReviewQueue() }
+        .onAppear { session.onReviewTabAppear() }
+        .onDisappear { session.onReviewTabDisappear() }
+    }
+
+    private func modeMenuButton(_ title: String, mode: ReviewPracticeMode) -> some View {
+        Button {
+            session.setReviewMode(mode)
+        } label: {
+            if session.reviewMode == mode {
+                Label(title, systemImage: "checkmark")
+            } else {
+                Text(title)
+            }
+        }
     }
 
     private func leaveApply() {
-        session.applyTargetCardId = nil
-        session.reviewMode = .cloze
+        session.setReviewMode(.learn)
         session.refreshReviewQueue()
     }
 
@@ -74,7 +133,6 @@ private struct ReviewProgress: View {
                 .monospacedDigit()
                 .foregroundStyle(WarmEditorialTheme.muted)
         }
-        .frame(maxWidth: 600)
         .animation(WarmEditorialTheme.spring, value: done)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Đã ôn \(done) trên \(total) thẻ hôm nay")
@@ -97,7 +155,7 @@ private struct FlashCardView: View {
     private var entry: EntryContent { EntryContent(card) }
 
     var body: some View {
-        ScrollView {
+        ScrollView(.vertical) {
             ZStack {
                 if hasMore { DeckEdges() }
                 face
@@ -126,6 +184,16 @@ private struct FlashCardView: View {
     private var face: some View {
         let color = WarmEditorialTheme.levelColor(entry.level)
         return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                MasteryStageBadge(stage: state.stage, streak: state.stageStreak)
+                Spacer()
+                if state.reps > 0 {
+                    Text("Đã ôn \(state.reps) lần")
+                        .font(WarmEditorialTheme.bodyFont(size: 12))
+                        .foregroundStyle(WarmEditorialTheme.muted)
+                }
+            }
+
             Text(card.cueVi)
                 .font(WarmEditorialTheme.bodyFont(size: 16))
                 .foregroundStyle(WarmEditorialTheme.muted)
@@ -204,7 +272,15 @@ private struct FlashCardView: View {
     private func rate(_ rating: FsrsRating) {
         // A second key press during the exit animation must not rate the card twice.
         guard exit == 0 else { return }
-        let save = { session.rate(cardId: card.id, rating: rating, mode: .cloze) }
+        let save = {
+            session.rate(
+                cardId: card.id,
+                rating: rating,
+                mode: .cloze,
+                exerciseType: "flashcard",
+                source: .flashcard
+            )
+        }
         guard !reduceMotion else {
             exit = 1
             save()
@@ -240,7 +316,7 @@ private struct DeckEdges: View {
     }
 }
 
-private struct ReviewDoneView: View {
+struct ReviewDoneView: View {
     let hasReviewed: Bool
 
     @Environment(AppSession.self) private var session

@@ -74,4 +74,15 @@ struct DailyReviewQueueTests {
         let selection = DailyReviewQueue.select(cards: cards, logs: [], dailyCap: 1, now: now, calendar: calendar)
         #expect(selection.cards.map(\.id) == ["review-1"])
     }
+
+    @Test func nextLearnBatchCapsAtFive() {
+        let cards = (0..<8).map { index in
+            ReviewQueueCard(id: "card-\(index)", dueAt: now.addingTimeInterval(TimeInterval(-index)), state: .review)
+        }
+        let selection = DailyReviewQueue.select(cards: cards, logs: [], dailyCap: 15, now: now, calendar: calendar)
+        #expect(DailyReviewQueue.learnBatchSize == 5)
+        #expect(selection.cards.count == 8)
+        #expect(selection.nextLearnBatch.count == 5)
+        #expect(selection.nextLearnBatch.map(\.id) == ["card-7", "card-6", "card-5", "card-4", "card-3"])
+    }
 }

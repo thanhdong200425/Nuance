@@ -192,4 +192,100 @@ struct DTOCodingTests {
         )
         #expect(absoluteURL.absoluteString == "https://cdn.example.com/a%2Fb.mp3")
     }
+
+    @Test func learnSessionRequestAndResponseRoundTrip() throws {
+        let request = LearnSessionRequest(
+            cards: [
+                LearnSessionCardInput(
+                    cardId: "c1",
+                    term: "push back",
+                    partOfSpeech: "phrasal verb",
+                    register: "Công việc",
+                    registerLevel: 4,
+                    nuanceVi: "Dời lịch họp sang sau.",
+                    exampleEn: "Let's push back the call.",
+                    cueVi: "Dời lịch họp",
+                    masteryStage: .prompted,
+                    stageStreak: 1
+                )
+            ],
+            preferredAccent: .uk,
+            audioEnabled: true
+        )
+        let reqData = try encoder.encode(request)
+        let reqObj = try JSONSerialization.jsonObject(with: reqData) as? [String: Any]
+        #expect(reqObj?["preferredAccent"] as? String == "uk")
+        #expect(reqObj?["audioEnabled"] as? Bool == true)
+
+        let rawResponse = """
+        {
+          "sessionId": "sess-1",
+          "accent": "us",
+          "items": [
+            {
+              "cardId": "c1",
+              "exerciseType": "listen_choice",
+              "sentenceEn": "Could we push back the call?",
+              "blankedSentenceEn": "Could we ______ the call?",
+              "sentenceVi": "Mình dời cuộc gọi nhé?",
+              "expectedAnswer": "push back",
+              "contextPromptVi": "Đề nghị dời cuộc gọi",
+              "explanationVi": "Tự nhiên trong công việc.",
+              "options": [
+                {"id": "a", "labelVi": "Dời lịch", "nuanceNoteVi": "Đúng"},
+                {"id": "b", "labelVi": "Hủy bỏ"}
+              ],
+              "correctOptionId": "a",
+              "audioText": "Could we push back the call?",
+              "audioKey": "tts/us/k.mp3",
+              "audioUrl": "/v1/audio/tts%2Fus%2Fk.mp3"
+            }
+          ],
+          "createdAt": "2026-12-27T00:00:00Z"
+        }
+        """.data(using: .utf8)!
+        let decoded = try decoder.decode(LearnSessionResponse.self, from: rawResponse)
+        #expect(decoded.items.count == 1)
+        #expect(decoded.items[0].exerciseType == .listenChoice)
+        #expect(decoded.items[0].acceptedAnswers.isEmpty)
+        #expect(decoded.items[0].grammarHintVi == "")
+        #expect(decoded.items[0].options?[1].nuanceNoteVi == "")
+    }
+
+    @Test func legacyFsrsStateDefaultsMasteryAndApplyIncludesOptionalMetadata() throws {
+        let legacyJSON = """
+        {"cardId":"c1","dueAt":"2026-12-27T00:00:00Z","stability":1.2,"difficulty":4.5,"elapsedDays":0,"scheduledDays":1,"reps":1,"lapses":0,"state":2,"updatedAt":"2026-12-27T00:00:00Z"}
+        """.data(using: .utf8)!
+        let state = try decoder.decode(FsrsStateRecord.self, from: legacyJSON)
+        #expect(state.masteryStage == "passive")
+        #expect(state.stageStreak == 0)
+
+        let applyData = try encoder.encode(
+            ApplyEvaluateRequest(
+                cardId: "c1",
+                term: "push back",
+                contextPromptVi: "Đề nghị dời lịch",
+                userSentence: "Could we push back our sync?",
+                register: "Công việc",
+                registerLevel: 4,
+                nuanceVi: "Dời lịch sang sau."
+            )
+        )
+        let applyObj = try JSONSerialization.jsonObject(with: applyData) as? [String: Any]
+        #expect(applyObj?["register"] as? String == "Công việc")
+        #expect(applyObj?["registerLevel"] as? Int == 4)
+        #expect(applyObj?["nuanceVi"] as? String == "Dời lịch sang sau.")
+
+        let now = NuanceJSONCoding.decodeDate("2026-12-27T00:00:00Z")!
+        let log = ReviewLogRecord(
+            id: "log-2",
+            cardId: "c1",
+            mode: "cloze",
+            exerciseType: LearnExerciseType.guidedCloze.rawValue,
+            rating: 3,
+            reviewedAt: now
+        )
+        let roundTripped = try decoder.decode(ReviewLogRecord.self, from: try encoder.encode(log))
+        #expect(roundTripped.exerciseType == "guided_cloze")
+    }
 }

@@ -56,6 +56,10 @@ actor NuanceApiClient {
         try await post(path: "/v1/apply/evaluate", body: request)
     }
 
+    func generateLearnSession(_ request: LearnSessionRequest) async throws -> LearnSessionResponse {
+        try await post(path: "/v1/learn/session", body: request)
+    }
+
     func fetchTts(text: String, accent: NuanceAccent = .us) async throws -> TtsResponse {
         try await post(path: "/v1/tts", body: TtsRequest(text: text, accent: accent))
     }

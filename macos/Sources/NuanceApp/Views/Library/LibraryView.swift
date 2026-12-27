@@ -151,10 +151,16 @@ struct LibraryView: View {
                     TagLine(tags: card.tags)
                     Divider()
                     HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(DueStatus(state).sentence)
-                                .font(WarmEditorialTheme.bodyFont(size: 14))
-                                .foregroundStyle(WarmEditorialTheme.ink)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 8) {
+                                Text(DueStatus(state).sentence)
+                                    .font(WarmEditorialTheme.bodyFont(size: 14))
+                                    .foregroundStyle(WarmEditorialTheme.ink)
+                                MasteryStageBadge(
+                                    stage: state?.stage ?? .passive,
+                                    streak: state?.stageStreak ?? 0
+                                )
+                            }
                             Text((state?.reps ?? 0) > 0 ? "Đã ôn \(state?.reps ?? 0) lần" : "Chưa ôn lần nào")
                                 .font(WarmEditorialTheme.bodyFont(size: 13))
                                 .foregroundStyle(WarmEditorialTheme.muted)

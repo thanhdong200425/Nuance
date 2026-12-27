@@ -12,10 +12,106 @@ enum LookupPhase: Equatable {
 }
 
 enum ReviewPracticeMode: String, CaseIterable, Identifiable, Sendable {
-    case cloze
+    case learn
+    case flashcard
     case apply
 
     var id: String { rawValue }
+}
+
+enum LearnPhase: Equatable, Sendable {
+    case idle
+    case loading
+    case active
+    case summary
+    case offlineFallback(String)
+}
+
+struct LearnQueueEntry: Equatable, Sendable, Identifiable {
+    let id: String
+    let cardId: String
+    let term: String
+    let ipa: String
+    let partOfSpeech: String
+    let register: String
+    let registerLevel: Int?
+    let nuanceVi: String
+    var masteryStage: MasteryStage
+    var stageStreak: Int
+    let item: LearnExerciseItem
+    var effectiveType: LearnExerciseType
+    var isRetry: Bool
+
+    init(
+        id: String = UUID().uuidString,
+        cardId: String,
+        term: String,
+        ipa: String,
+        partOfSpeech: String,
+        register: String,
+        registerLevel: Int?,
+        nuanceVi: String,
+        masteryStage: MasteryStage,
+        stageStreak: Int,
+        item: LearnExerciseItem,
+        effectiveType: LearnExerciseType,
+        isRetry: Bool = false
+    ) {
+        self.id = id
+        self.cardId = cardId
+        self.term = term
+        self.ipa = ipa
+        self.partOfSpeech = partOfSpeech
+        self.register = register
+        self.registerLevel = registerLevel
+        self.nuanceVi = nuanceVi
+        self.masteryStage = masteryStage
+        self.stageStreak = stageStreak
+        self.item = item
+        self.effectiveType = effectiveType
+        self.isRetry = isRetry
+    }
+}
+
+struct LearnAnswerOutcome: Equatable, Sendable {
+    let isCorrect: Bool
+    let selectedOptionId: String?
+    let userInput: String?
+    let applyFeedback: ParsedApplyFeedback?
+    let rating: FsrsRating
+    let nextIntervalLabel: String
+    let transition: MasteryTransition?
+    let isRetry: Bool
+}
+
+struct PromotedWordSummary: Equatable, Sendable, Identifiable {
+    var id: String { cardId }
+    let cardId: String
+    let term: String
+    let newStage: MasteryStage
+}
+
+struct LearnSessionState: Equatable, Sendable {
+    var phase: LearnPhase = .idle
+    var accent: NuanceAccent = .us
+    var queue: [LearnQueueEntry] = []
+    var currentIndex: Int = 0
+    var totalInitialCards: Int = 0
+    var firstTryCorrectCount: Int = 0
+    var audioMutedForSession: Bool = false
+    var typedAnswer: String = ""
+    var hintsUsed: Int = 0
+    var grammarRetryUsed: Bool = false
+    var grammarRetryPrompt: String?
+    var applySentence: String = ""
+    var isEvaluatingApply: Bool = false
+    var applyError: String?
+    var outcome: LearnAnswerOutcome?
+    var promotedWords: [PromotedWordSummary] = []
+
+    var currentEntry: LearnQueueEntry? {
+        queue.indices.contains(currentIndex) ? queue[currentIndex] : nil
+    }
 }
 
 @MainActor
@@ -40,7 +136,8 @@ final class AppSession {
     var hotkeyError: String?
     var pendingHandoffQuery: String?
     var floatingPanelActivationCount = 0
-    var reviewMode: ReviewPracticeMode = .cloze
+    var reviewMode: ReviewPracticeMode = .learn
+    var learnState = LearnSessionState()
     var applyTargetCardId: String?
     var reviewQueue: [ReviewQueueCard] = []
     var remainingSlots = DailyReviewQueue.defaultDailyCap
@@ -54,8 +151,17 @@ final class AppSession {
     private var token: String
     private var pendingResync = false
     private var lastRegisteredHotkey: HotkeyBinding
+    private var isLearnRequestInFlight = false
+    private var isCommittingLearnOutcome = false
+    private var learnSessionGeneration = 0
+    private var learnLoadTask: Task<Void, Never>?
+    private var autoLearnAttemptedForCurrentVisit = false
 
     var context: ModelContext { container.mainContext }
+
+    var nextLearnBatchCount: Int {
+        min(reviewQueue.count, DailyReviewQueue.learnBatchSize)
+    }
 
     init() {
         var loadedSettings = SettingsStore.load()
@@ -115,9 +221,21 @@ final class AppSession {
         }
     }
 
-    func playAudio(_ text: String, accent: NuanceAccent? = nil, cardId: String? = nil) async {
+    func playAudio(
+        _ text: String,
+        accent: NuanceAccent? = nil,
+        cardId: String? = nil,
+        audioUrl: String? = nil,
+        audioKey: String? = nil
+    ) async {
         let targetAccent = accent ?? settings.preferredAccent
-        guard let audioKey = await audio.play(text: text, accent: targetAccent, client: apiClient) else {
+        guard let resolvedKey = await audio.play(
+            text: text,
+            accent: targetAccent,
+            client: apiClient,
+            audioUrl: audioUrl,
+            audioKey: audioKey
+        ) else {
             return
         }
         guard let cardId, let card = try? LibraryStore.card(id: cardId, context: context) else {
@@ -125,11 +243,11 @@ final class AppSession {
         }
         var changed = false
         switch targetAccent {
-        case .us where card.audioUsKey != audioKey:
-            card.audioUsKey = audioKey
+        case .us where card.audioUsKey != resolvedKey:
+            card.audioUsKey = resolvedKey
             changed = true
-        case .uk where card.audioUkKey != audioKey:
-            card.audioUkKey = audioKey
+        case .uk where card.audioUkKey != resolvedKey:
+            card.audioUkKey = resolvedKey
             changed = true
         default:
             break
@@ -140,6 +258,16 @@ final class AppSession {
             try? context.save()
             Task { await syncIfPossible() }
         }
+    }
+
+    func playLearnAudio(text: String, audioUrl: String? = nil, audioKey: String? = nil) async {
+        await playAudio(
+            text,
+            accent: learnState.accent,
+            cardId: nil,
+            audioUrl: audioUrl,
+            audioKey: audioKey
+        )
     }
 
     func saveCandidate(_ candidate: LookupCandidate) {
@@ -177,9 +305,585 @@ final class AppSession {
     }
 
     func practiceCardInApply(cardId: String) {
+        audio.stop()
+        if learnState.phase == .loading {
+            cancelInFlightLearnLoad()
+        }
         applyTargetCardId = cardId
         reviewMode = .apply
         selectedTab = .review
+    }
+
+    func onReviewTabAppear() {
+        refreshReviewQueue()
+        guard reviewMode == .learn else { return }
+        switch learnState.phase {
+        case .idle:
+            if !autoLearnAttemptedForCurrentVisit && !reviewQueue.isEmpty {
+                autoLearnAttemptedForCurrentVisit = true
+                startLearnSession()
+            }
+        case .summary:
+            if !reviewQueue.isEmpty {
+                autoLearnAttemptedForCurrentVisit = true
+                startLearnSession(forceReload: true)
+            }
+        case .loading, .active, .offlineFallback:
+            break
+        }
+    }
+
+    func onReviewTabDisappear() {
+        audio.stop()
+        autoLearnAttemptedForCurrentVisit = false
+    }
+
+    func setReviewMode(_ mode: ReviewPracticeMode) {
+        audio.stop()
+        if mode != .learn && learnState.phase == .loading {
+            cancelInFlightLearnLoad()
+        }
+        if mode != .apply {
+            applyTargetCardId = nil
+        }
+        reviewMode = mode
+        if mode == .learn && learnState.phase == .idle {
+            refreshReviewQueue()
+            if !reviewQueue.isEmpty {
+                startLearnSession()
+            }
+        }
+    }
+
+    private func cancelInFlightLearnLoad() {
+        learnSessionGeneration += 1
+        learnLoadTask?.cancel()
+        learnLoadTask = nil
+        isLearnRequestInFlight = false
+        if learnState.phase == .loading {
+            learnState.phase = .idle
+        }
+    }
+
+    func startLearnSession(forceReload: Bool = false) {
+        if isLearnRequestInFlight { return }
+        if !forceReload && (learnState.phase == .loading || learnState.phase == .active) {
+            return
+        }
+
+        let batchData = fetchNextLearnBatch()
+        guard !batchData.inputs.isEmpty else {
+            learnState = LearnSessionState(
+                phase: .idle,
+                accent: settings.preferredAccent,
+                audioMutedForSession: learnState.audioMutedForSession
+            )
+            return
+        }
+
+        learnSessionGeneration += 1
+        let requestGen = learnSessionGeneration
+        isCommittingLearnOutcome = false
+        isLearnRequestInFlight = true
+        let audioEnabled = !learnState.audioMutedForSession
+        let preferredAccent = settings.preferredAccent
+        let request = LearnSessionRequest(
+            cards: batchData.inputs,
+            preferredAccent: preferredAccent,
+            audioEnabled: audioEnabled
+        )
+        let snapshots = batchData.snapshots
+
+        learnState = LearnSessionState(
+            phase: .loading,
+            accent: preferredAccent,
+            audioMutedForSession: !audioEnabled
+        )
+
+        learnLoadTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.learnSessionGeneration == requestGen {
+                    self.isLearnRequestInFlight = false
+                    self.learnLoadTask = nil
+                }
+            }
+            do {
+                let response = try await self.apiClient.generateLearnSession(request)
+                guard self.learnSessionGeneration == requestGen && !Task.isCancelled else { return }
+
+                let entries = response.items.compactMap { item -> LearnQueueEntry? in
+                    guard let snap = snapshots[item.cardId] else { return nil }
+                    let effectiveType = audioEnabled
+                        ? item.exerciseType
+                        : TypingEvaluator.toMutedExerciseType(item.exerciseType)
+                    return LearnQueueEntry(
+                        cardId: snap.cardId,
+                        term: snap.term,
+                        ipa: snap.ipa,
+                        partOfSpeech: snap.partOfSpeech,
+                        register: snap.register,
+                        registerLevel: snap.registerLevel,
+                        nuanceVi: snap.nuanceVi,
+                        masteryStage: snap.masteryStage,
+                        stageStreak: snap.stageStreak,
+                        item: item,
+                        effectiveType: effectiveType,
+                        isRetry: false
+                    )
+                }
+
+                // Best-effort local audio prefetch for listening cards.
+                for item in response.items where item.exerciseType.isListening {
+                    if let audioText = item.audioText,
+                       !audioText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let audioUrl = item.audioUrl,
+                       !audioUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let accent = response.accent
+                        let audioKey = item.audioKey
+                        Task { [weak self] in
+                            guard let self else { return }
+                            await self.audio.prefetch(
+                                text: audioText,
+                                accent: accent,
+                                audioUrl: audioUrl,
+                                audioKey: audioKey,
+                                client: self.apiClient
+                            )
+                        }
+                    }
+                }
+
+                if entries.isEmpty {
+                    self.learnState.phase = .offlineFallback("Phiên học trả về trống. Bạn có thể ôn Flashcard cục bộ.")
+                } else {
+                    self.learnState = LearnSessionState(
+                        phase: .active,
+                        accent: response.accent,
+                        queue: entries,
+                        currentIndex: 0,
+                        totalInitialCards: entries.count,
+                        audioMutedForSession: !audioEnabled
+                    )
+                    if self.selectedTab == .review,
+                       self.reviewMode == .learn,
+                       !self.learnState.audioMutedForSession {
+                        self.autoPlayIfListening(entries[0], accent: response.accent)
+                    }
+                }
+            } catch {
+                guard self.learnSessionGeneration == requestGen && !Task.isCancelled else { return }
+                self.learnState.phase = .offlineFallback(error.localizedDescription)
+            }
+        }
+    }
+
+    private struct LearnCardSnapshot {
+        let cardId: String
+        let term: String
+        let ipa: String
+        let partOfSpeech: String
+        let register: String
+        let registerLevel: Int?
+        let nuanceVi: String
+        let masteryStage: MasteryStage
+        let stageStreak: Int
+    }
+
+    private func fetchNextLearnBatch() -> (inputs: [LearnSessionCardInput], snapshots: [String: LearnCardSnapshot]) {
+        refreshReviewQueue()
+        let batchIDs = reviewQueue.prefix(DailyReviewQueue.learnBatchSize).map(\.id)
+        guard !batchIDs.isEmpty else { return ([], [:]) }
+
+        let cards = (try? context.fetch(FetchDescriptor<CardEntity>())) ?? []
+        let states = (try? context.fetch(FetchDescriptor<FsrsStateEntity>())) ?? []
+        let cardByID = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let stateByID = Dictionary(states.map { ($0.cardId, $0) }, uniquingKeysWith: { first, _ in first })
+
+        var inputs: [LearnSessionCardInput] = []
+        var snapshots: [String: LearnCardSnapshot] = [:]
+
+        for id in batchIDs {
+            guard let card = cardByID[id], card.deletedAt == nil, let state = stateByID[id] else { continue }
+            let stage = state.stage
+            inputs.append(
+                LearnSessionCardInput(
+                    cardId: card.id,
+                    term: card.term,
+                    partOfSpeech: card.partOfSpeech,
+                    register: card.register,
+                    registerLevel: card.registerLevel,
+                    nuanceVi: card.nuanceVi,
+                    exampleEn: card.exampleEn,
+                    cueVi: card.cueVi,
+                    masteryStage: stage,
+                    stageStreak: state.stageStreak
+                )
+            )
+            snapshots[card.id] = LearnCardSnapshot(
+                cardId: card.id,
+                term: card.term,
+                ipa: card.ipa,
+                partOfSpeech: card.partOfSpeech,
+                register: card.register,
+                registerLevel: card.registerLevel,
+                nuanceVi: card.nuanceVi,
+                masteryStage: stage,
+                stageStreak: state.stageStreak
+            )
+        }
+
+        return (inputs, snapshots)
+    }
+
+    private func autoPlayIfListening(_ entry: LearnQueueEntry, accent: NuanceAccent) {
+        guard entry.effectiveType.isListening, !learnState.audioMutedForSession else { return }
+        let text = entry.item.audioText ?? entry.item.sentenceEn
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let audioUrl = entry.item.audioUrl
+        let audioKey = entry.item.audioKey
+        Task { [weak self] in
+            guard let self else { return }
+            await self.playAudio(text, accent: accent, cardId: nil, audioUrl: audioUrl, audioKey: audioKey)
+        }
+    }
+
+    func selectListenOption(_ optionId: String) {
+        guard let entry = learnState.currentEntry,
+              learnState.outcome == nil,
+              entry.effectiveType == .listenChoice else { return }
+        let isCorrect = optionId == entry.item.correctOptionId
+        let rating = TypingEvaluator.autoGrade(
+            exerciseType: entry.effectiveType,
+            isCorrect: isCorrect,
+            hintsUsed: learnState.hintsUsed,
+            neededGrammarRetry: learnState.grammarRetryUsed
+        )
+        finalizeLearnEntry(
+            entry: entry,
+            isCorrect: isCorrect,
+            rating: rating,
+            selectedOptionId: optionId,
+            userInput: nil,
+            applyFeedback: nil
+        )
+    }
+
+    func requestLearnHint() {
+        guard learnState.outcome == nil else { return }
+        learnState.hintsUsed = min(4, learnState.hintsUsed + 1)
+    }
+
+    func updateLearnTypedAnswer(_ value: String) {
+        learnState.typedAnswer = value
+        learnState.grammarRetryPrompt = nil
+    }
+
+    func submitLearnTypedAnswer() {
+        guard let entry = learnState.currentEntry, learnState.outcome == nil else { return }
+        let typed = learnState.typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return }
+
+        let result = TypingEvaluator.check(
+            userInput: typed,
+            expectedAnswer: entry.item.expectedAnswer,
+            acceptedAnswers: entry.item.acceptedAnswers,
+            baseTerm: entry.term
+        )
+
+        switch result {
+        case .needsInflection:
+            if !learnState.grammarRetryUsed {
+                let hint = entry.item.grammarHintVi.trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedHint = hint.isEmpty
+                    ? "Hãy kiểm tra lại thì, số nhiều hoặc dạng từ trong câu."
+                    : hint
+                learnState.grammarRetryUsed = true
+                learnState.grammarRetryPrompt = "Bạn gõ đúng từ gốc rồi! Nhưng cần chia đúng ngữ pháp: \(resolvedHint)"
+            } else {
+                finalizeLearnEntry(
+                    entry: entry,
+                    isCorrect: false,
+                    rating: .again,
+                    selectedOptionId: nil,
+                    userInput: typed,
+                    applyFeedback: nil
+                )
+            }
+        case .exactMatch:
+            let rating = TypingEvaluator.autoGrade(
+                exerciseType: entry.effectiveType,
+                isCorrect: true,
+                hintsUsed: learnState.hintsUsed,
+                neededGrammarRetry: learnState.grammarRetryUsed
+            )
+            finalizeLearnEntry(
+                entry: entry,
+                isCorrect: true,
+                rating: rating,
+                selectedOptionId: nil,
+                userInput: typed,
+                applyFeedback: nil
+            )
+        case .incorrect:
+            finalizeLearnEntry(
+                entry: entry,
+                isCorrect: false,
+                rating: .again,
+                selectedOptionId: nil,
+                userInput: typed,
+                applyFeedback: nil
+            )
+        }
+    }
+
+    func giveUpLearnTypedAnswer() {
+        guard let entry = learnState.currentEntry, learnState.outcome == nil else { return }
+        let trimmed = learnState.typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+        finalizeLearnEntry(
+            entry: entry,
+            isCorrect: false,
+            rating: .again,
+            selectedOptionId: nil,
+            userInput: trimmed.isEmpty ? nil : trimmed,
+            applyFeedback: nil
+        )
+    }
+
+    func evaluateLearnApply() async {
+        guard let entry = learnState.currentEntry, learnState.outcome == nil else { return }
+        let sentence = learnState.applySentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sentence.isEmpty, !learnState.isEvaluatingApply else { return }
+
+        let sessionGen = learnSessionGeneration
+        let entryIndex = learnState.currentIndex
+        learnState.isEvaluatingApply = true
+        learnState.applyError = nil
+
+        do {
+            let response = try await apiClient.evaluateApply(
+                ApplyEvaluateRequest(
+                    cardId: entry.cardId,
+                    term: entry.term,
+                    contextPromptVi: entry.item.contextPromptVi,
+                    userSentence: sentence,
+                    register: entry.register,
+                    registerLevel: entry.registerLevel,
+                    nuanceVi: entry.nuanceVi
+                )
+            )
+            guard learnSessionGeneration == sessionGen,
+                  learnState.currentIndex == entryIndex,
+                  learnState.outcome == nil else { return }
+
+            let parsed = try ApplyFeedbackParser.parse(response: response, userSentence: sentence)
+            let rating = TypingEvaluator.autoGrade(
+                exerciseType: .contextualApply,
+                isCorrect: response.score >= 5.0,
+                applyScore: response.score,
+                aiRecommendedRating: parsed.recommendedRating
+            )
+            learnState.isEvaluatingApply = false
+            finalizeLearnEntry(
+                entry: entry,
+                isCorrect: rating != .again,
+                rating: rating,
+                selectedOptionId: nil,
+                userInput: sentence,
+                applyFeedback: parsed
+            )
+        } catch {
+            guard learnSessionGeneration == sessionGen,
+                  learnState.currentIndex == entryIndex else { return }
+            learnState.isEvaluatingApply = false
+            learnState.applyError = error.localizedDescription
+        }
+    }
+
+    private func finalizeLearnEntry(
+        entry: LearnQueueEntry,
+        isCorrect: Bool,
+        rating: FsrsRating,
+        selectedOptionId: String?,
+        userInput: String?,
+        applyFeedback: ParsedApplyFeedback?
+    ) {
+        guard !isCommittingLearnOutcome,
+              learnState.outcome == nil,
+              learnState.currentEntry?.id == entry.id else { return }
+
+        isCommittingLearnOutcome = true
+        defer { isCommittingLearnOutcome = false }
+
+        let mode: ReviewMode
+        switch entry.effectiveType {
+        case .contextualApply: mode = .apply
+        case .listenChoice: mode = .recall
+        case .guidedCloze, .typingCloze, .listenType: mode = .cloze
+        }
+
+        if !entry.isRetry {
+            let now = Date()
+            let feedbackJSON = applyFeedback.flatMap { try? ApplyFeedbackParser.encode($0.response) }
+            do {
+                guard let committed = try LibraryStore.recordReviewOutcome(
+                    cardId: entry.cardId,
+                    rating: rating,
+                    mode: mode,
+                    exerciseType: entry.effectiveType.rawValue,
+                    source: .learn,
+                    applyScore: applyFeedback?.response.score,
+                    userSentence: userInput,
+                    feedbackJSON: feedbackJSON,
+                    context: context,
+                    now: now
+                ) else { return }
+
+                let nextIntervalLabel = FSRSScheduler.formatInterval(from: now, to: committed.updatedCard.dueAt)
+                if rating == .again {
+                    let retryEntry = LearnQueueEntry(
+                        cardId: entry.cardId,
+                        term: entry.term,
+                        ipa: entry.ipa,
+                        partOfSpeech: entry.partOfSpeech,
+                        register: entry.register,
+                        registerLevel: entry.registerLevel,
+                        nuanceVi: entry.nuanceVi,
+                        masteryStage: committed.transition.newStage,
+                        stageStreak: committed.transition.newStreak,
+                        item: entry.item,
+                        effectiveType: TypingEvaluator.toRetryExerciseType(entry.effectiveType),
+                        isRetry: true
+                    )
+                    learnState.queue.append(retryEntry)
+                }
+                if isCorrect && rating != .again {
+                    learnState.firstTryCorrectCount += 1
+                }
+                if committed.transition.promoted {
+                    learnState.promotedWords.removeAll { $0.cardId == entry.cardId }
+                    learnState.promotedWords.append(
+                        PromotedWordSummary(
+                            cardId: entry.cardId,
+                            term: entry.term,
+                            newStage: committed.transition.newStage
+                        )
+                    )
+                }
+                learnState.grammarRetryPrompt = nil
+                learnState.outcome = LearnAnswerOutcome(
+                    isCorrect: isCorrect,
+                    selectedOptionId: selectedOptionId,
+                    userInput: userInput,
+                    applyFeedback: applyFeedback,
+                    rating: rating,
+                    nextIntervalLabel: nextIntervalLabel,
+                    transition: committed.transition,
+                    isRetry: false
+                )
+
+                refreshReviewQueue()
+                Task { await refreshReminder() }
+                Task { await syncIfPossible() }
+            } catch {
+                syncMessage = error.localizedDescription
+            }
+        } else {
+            if !isCorrect {
+                learnState.queue.append(
+                    LearnQueueEntry(
+                        cardId: entry.cardId,
+                        term: entry.term,
+                        ipa: entry.ipa,
+                        partOfSpeech: entry.partOfSpeech,
+                        register: entry.register,
+                        registerLevel: entry.registerLevel,
+                        nuanceVi: entry.nuanceVi,
+                        masteryStage: entry.masteryStage,
+                        stageStreak: entry.stageStreak,
+                        item: entry.item,
+                        effectiveType: .guidedCloze,
+                        isRetry: true
+                    )
+                )
+            }
+            learnState.grammarRetryPrompt = nil
+            learnState.outcome = LearnAnswerOutcome(
+                isCorrect: isCorrect,
+                selectedOptionId: selectedOptionId,
+                userInput: userInput,
+                applyFeedback: applyFeedback,
+                rating: rating,
+                nextIntervalLabel: "Đã ghi nhận ở lượt đầu",
+                transition: nil,
+                isRetry: true
+            )
+        }
+    }
+
+    func muteAudioForLearnSession() {
+        audio.stop()
+        let shouldResetCurrent = learnState.outcome == nil
+            && (learnState.currentEntry?.effectiveType.isListening == true)
+        for idx in learnState.queue.indices where idx >= learnState.currentIndex {
+            if learnState.queue[idx].effectiveType.isListening {
+                learnState.queue[idx].effectiveType = TypingEvaluator.toMutedExerciseType(learnState.queue[idx].effectiveType)
+            }
+        }
+        learnState.audioMutedForSession = true
+        if shouldResetCurrent {
+            learnState.typedAnswer = ""
+            learnState.hintsUsed = 0
+            learnState.grammarRetryUsed = false
+            learnState.grammarRetryPrompt = nil
+        }
+    }
+
+    func unmuteAudioForLearnSession() {
+        var restoredCurrentEntry: LearnQueueEntry?
+        for idx in learnState.queue.indices {
+            let canRestoreCurrent = idx == learnState.currentIndex && learnState.outcome == nil
+            let shouldRestore = (idx > learnState.currentIndex || canRestoreCurrent)
+                && !learnState.queue[idx].isRetry
+                && learnState.queue[idx].item.exerciseType.isListening
+            if shouldRestore && learnState.queue[idx].effectiveType != learnState.queue[idx].item.exerciseType {
+                learnState.queue[idx].effectiveType = learnState.queue[idx].item.exerciseType
+                if idx == learnState.currentIndex {
+                    restoredCurrentEntry = learnState.queue[idx]
+                }
+            }
+        }
+        learnState.audioMutedForSession = false
+        if let restoredCurrentEntry {
+            learnState.typedAnswer = ""
+            learnState.hintsUsed = 0
+            learnState.grammarRetryUsed = false
+            learnState.grammarRetryPrompt = nil
+            if selectedTab == .review && reviewMode == .learn {
+                autoPlayIfListening(restoredCurrentEntry, accent: learnState.accent)
+            }
+        }
+    }
+
+    func advanceLearnCard() {
+        audio.stop()
+        let nextIndex = learnState.currentIndex + 1
+        learnState.outcome = nil
+        learnState.typedAnswer = ""
+        learnState.hintsUsed = 0
+        learnState.grammarRetryUsed = false
+        learnState.grammarRetryPrompt = nil
+        learnState.applySentence = ""
+        learnState.applyError = nil
+
+        if nextIndex >= learnState.queue.count {
+            learnState.phase = .summary
+            refreshReviewQueue()
+            return
+        }
+
+        learnState.currentIndex = nextIndex
+        autoPlayIfListening(learnState.queue[nextIndex], accent: learnState.accent)
     }
 
     func refreshReviewQueue() {
@@ -219,6 +923,9 @@ final class AppSession {
         cardId: String,
         rating: FsrsRating,
         mode: ReviewMode,
+        exerciseType: String? = nil,
+        source: ReviewSource? = nil,
+        applyScore: Double? = nil,
         userSentence: String? = nil,
         feedbackJSON: String? = nil
     ) {
@@ -227,6 +934,9 @@ final class AppSession {
                 cardId: cardId,
                 rating: rating,
                 mode: mode,
+                exerciseType: exerciseType,
+                source: source,
+                applyScore: applyScore,
                 userSentence: userSentence,
                 feedbackJSON: feedbackJSON,
                 context: context

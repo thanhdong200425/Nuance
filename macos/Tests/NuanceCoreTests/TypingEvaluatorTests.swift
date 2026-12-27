@@ -1,0 +1,68 @@
+import Testing
+@testable import NuanceCore
+
+struct TypingEvaluatorTests {
+    @Test func checkAcceptsExactAndNormalizedAnswers() {
+        #expect(
+            TypingEvaluator.check(
+                userInput: "  Pushed   Back! ",
+                expectedAnswer: "pushed back",
+                acceptedAnswers: ["pushed back"],
+                baseTerm: "push back"
+            ) == .exactMatch
+        )
+        #expect(
+            TypingEvaluator.check(
+                userInput: "can\u{2019}t make it",
+                expectedAnswer: "can't make it",
+                acceptedAnswers: [],
+                baseTerm: "can't make it"
+            ) == .exactMatch
+        )
+    }
+
+    @Test func checkDetectsMissingInflection() {
+        #expect(
+            TypingEvaluator.check(
+                userInput: "push back",
+                expectedAnswer: "pushed back",
+                acceptedAnswers: ["pushed back"],
+                baseTerm: "push back"
+            ) == .needsInflection
+        )
+        #expect(
+            TypingEvaluator.check(
+                userInput: "put off",
+                expectedAnswer: "pushed back",
+                acceptedAnswers: ["pushed back"],
+                baseTerm: "push back"
+            ) == .incorrect
+        )
+    }
+
+    @Test func buildGuidedMaskShowsWordStartsAndExtraLetters() {
+        #expect(TypingEvaluator.buildGuidedMask(expectedAnswer: "pushed back", extraRevealedLetters: 0) == "p_____ b___")
+        #expect(TypingEvaluator.buildGuidedMask(expectedAnswer: "pushed back", extraRevealedLetters: 1) == "pu____ b___")
+        #expect(TypingEvaluator.buildGuidedMask(expectedAnswer: "hassle-free", extraRevealedLetters: 0) == "h_____-f___")
+    }
+
+    @Test func autoGradePrioritizesApplyScoreAndMapsHints() {
+        #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true) == .easy)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true, neededGrammarRetry: true) == .hard)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true, hintsUsed: 1) == .good)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true, hintsUsed: 2) == .hard)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .listenChoice, isCorrect: false) == .again)
+
+        #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 9.2, aiRecommendedRating: .hard) == .easy)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 8.4, aiRecommendedRating: .hard) == .good)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 4.5, aiRecommendedRating: .good) == .again)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: nil, aiRecommendedRating: .hard) == .hard)
+    }
+
+    @Test func retryAndMuteMappersReturnExpectedTypes() {
+        #expect(TypingEvaluator.toRetryExerciseType(.contextualApply) == .typingCloze)
+        #expect(TypingEvaluator.toRetryExerciseType(.typingCloze) == .guidedCloze)
+        #expect(TypingEvaluator.toMutedExerciseType(.listenChoice) == .guidedCloze)
+        #expect(TypingEvaluator.toMutedExerciseType(.listenType) == .typingCloze)
+    }
+}
