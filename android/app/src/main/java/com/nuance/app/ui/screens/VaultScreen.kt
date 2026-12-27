@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontStyle
@@ -74,7 +75,10 @@ fun VaultScreen(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
 ) {
-    val now = Instant.now()
+    val now = remember(state.cards, state.dueCount) { Instant.now() }
+    val tagItems = remember(state.availableTags) {
+        listOf(null to "Tất cả") + state.availableTags.map { it to "#$it" }
+    }
 
     LazyColumn(
         state = listState,
@@ -148,7 +152,7 @@ fun VaultScreen(
         if (state.availableTags.isNotEmpty()) {
             item(key = "vault_tags") {
                 LiquidScrollableTagBar(
-                    items = listOf(null to "Tất cả") + state.availableTags.map { it to "#$it" },
+                    items = tagItems,
                     selectedKey = state.selectedTag,
                     onSelect = onSelectTag,
                 )
@@ -425,7 +429,10 @@ private fun VaultCardRow(
 
 @Composable
 private fun DueStatusBadge(item: CardWithFsrs, now: Instant) {
-    val dueAt = item.fsrsState?.dueAt?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    val dueAtRaw = item.fsrsState?.dueAt
+    val dueAt = remember(dueAtRaw) {
+        dueAtRaw?.let { runCatching { Instant.parse(it) }.getOrNull() }
+    }
     val isDue = dueAt == null || !dueAt.isAfter(now)
     val label = if (isDue) {
         "Đến hạn"

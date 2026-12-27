@@ -17,8 +17,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -36,10 +36,10 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nuance.app.data.local.AppSettings
+import com.nuance.app.data.model.Accent
 import com.nuance.app.data.model.ThemeMode
-import com.nuance.app.ui.NuanceUiState
 import com.nuance.app.ui.NuanceViewModel
-import com.nuance.app.ui.components.NuanceMotion
+import com.nuance.app.ui.components.NuanceTabHost
 import com.nuance.app.ui.components.NuanceTabScaffold
 import com.nuance.app.ui.screens.LookupScreen
 import com.nuance.app.ui.screens.ReviewScreen
@@ -103,13 +103,20 @@ class MainActivity : ComponentActivity() {
             val viewModel: NuanceViewModel = viewModel(
                 factory = NuanceViewModel.Factory(app.container.repository, initialTab),
             )
-            val state by viewModel.uiState.collectAsState()
+            val themeState by viewModel.themeState.collectAsState()
             val permissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestPermission(),
             ) { }
+            val onRequestNotificationPermission = remember(permissionLauncher) {
+                {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
 
-            val effectiveThemeMode = if (state.isLoaded) {
-                state.settings.settings.themeMode
+            val effectiveThemeMode = if (themeState.isLoaded) {
+                themeState.themeMode
             } else {
                 initialSettings?.themeMode ?: ThemeMode.SYSTEM
             }
@@ -132,13 +139,8 @@ class MainActivity : ComponentActivity() {
 
             NuanceTheme(themeMode = effectiveThemeMode) {
                 NuanceRootShell(
-                    state = state,
                     viewModel = viewModel,
-                    onRequestNotificationPermission = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    },
+                    onRequestNotificationPermission = onRequestNotificationPermission,
                 )
             }
         }
@@ -151,11 +153,33 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun SnackbarEffect(
+    viewModel: NuanceViewModel,
+    snackbarHostState: SnackbarHostState,
+) {
+    val snackbar by viewModel.snackbarState.collectAsState()
+    LaunchedEffect(snackbar.message, snackbar.undoDeletedCardId) {
+        val msg = snackbar.message ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = msg,
+            actionLabel = if (snackbar.undoDeletedCardId != null) "Hoàn tác" else null,
+            duration = SnackbarDuration.Short,
+        )
+        if (result == SnackbarResult.ActionPerformed && snackbar.undoDeletedCardId != null) {
+            viewModel.undoDelete()
+        } else {
+            viewModel.clearSnackbar()
+        }
+    }
+}
+
+@Composable
 private fun NuanceRootShell(
-    state: NuanceUiState,
     viewModel: NuanceViewModel,
     onRequestNotificationPermission: () -> Unit,
 ) {
+    val selectedTab by viewModel.selectedTab.collectAsState()
+    val dueCount by viewModel.dueCount.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val lookupListState = rememberLazyListState()
@@ -163,25 +187,13 @@ private fun NuanceRootShell(
     val vaultListState = rememberLazyListState()
     val settingsListState = rememberLazyListState()
 
-    LaunchedEffect(state.snackbarMessage, state.undoDeletedCardId) {
-        val msg = state.snackbarMessage ?: return@LaunchedEffect
-        val result = snackbarHostState.showSnackbar(
-            message = msg,
-            actionLabel = if (state.undoDeletedCardId != null) "Hoàn tác" else null,
-            duration = SnackbarDuration.Short,
-        )
-        if (result == SnackbarResult.ActionPerformed && state.undoDeletedCardId != null) {
-            viewModel.undoDelete()
-        } else {
-            viewModel.clearSnackbar()
-        }
-    }
+    SnackbarEffect(
+        viewModel = viewModel,
+        snackbarHostState = snackbarHostState,
+    )
 
-    NuanceTabScaffold(
-        selectedTab = state.selectedTab,
-        dueCount = state.review.dueCount,
-        onSelectTab = viewModel::selectTab,
-        onReselectTab = { tab ->
+    val onReselectTab = remember(scope, lookupListState, reviewListState, vaultListState, settingsListState) {
+        { tab: Int ->
             val targetList = when (tab) {
                 0 -> lookupListState
                 1 -> reviewListState
@@ -191,71 +203,140 @@ private fun NuanceRootShell(
             if (targetList.firstVisibleItemIndex > 0 || targetList.firstVisibleItemScrollOffset > 0) {
                 scope.launch { targetList.animateScrollToItem(0) }
             }
-        },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        }
+    }
+
+    val tabContent: @Composable (Int) -> Unit = remember(
+        viewModel,
+        lookupListState,
+        reviewListState,
+        vaultListState,
+        settingsListState,
+        onRequestNotificationPermission,
     ) {
-        AnimatedContent(
-            targetState = state.selectedTab,
-            transitionSpec = {
-                NuanceMotion.directionalSlideFade(movingForward = targetState > initialState)
-            },
-            label = "mainTabContent",
-        ) { tab ->
+        { tab ->
             when (tab) {
-                0 -> LookupScreen(
-                    state = state.lookup,
-                    audioState = state.audio,
-                    onQueryChange = viewModel::updateLookupQuery,
-                    onSubmitQuery = viewModel::runLookup,
-                    onClear = viewModel::clearLookupResult,
-                    onToggleAccent = viewModel::togglePreferredAccent,
-                    onOpenHistory = viewModel::openHistoryItem,
-                    onSaveCandidate = viewModel::saveCandidate,
-                    onPlayAudio = { text, accent -> viewModel.playAudio(text, accent) },
-                    listState = lookupListState,
-                )
-
-                1 -> ReviewScreen(
-                    state = state.review,
-                    audioState = state.audio,
-                    preferredAccent = state.settings.settings.preferredAccent,
-                    onModeChange = viewModel::setReviewMode,
-                    onRevealAnswer = viewModel::revealAnswer,
-                    onApplySentenceChange = viewModel::updateApplySentence,
-                    onEvaluateApply = viewModel::evaluateApply,
-                    onSubmitRating = viewModel::submitReview,
-                    onPlayAudio = viewModel::playAudio,
-                    onGoToLookup = { viewModel.selectTab(0) },
-                    listState = reviewListState,
-                )
-
-                2 -> VaultScreen(
-                    state = state.vault,
-                    audioState = state.audio,
-                    preferredAccent = state.settings.settings.preferredAccent,
-                    onSearchChange = viewModel::updateVaultQuery,
-                    onSelectTag = viewModel::selectVaultTag,
-                    onOpenCard = viewModel::openVaultCard,
-                    onPlayAudio = viewModel::playAudio,
-                    onPracticeApply = viewModel::practiceCardInApply,
-                    onDeleteCard = viewModel::deleteCard,
-                    listState = vaultListState,
-                )
-
-                else -> SettingsScreen(
-                    state = state.settings,
-                    onSaveApiUrl = viewModel::saveApiBaseUrl,
-                    onSaveToken = viewModel::saveToken,
-                    onCheckConnection = viewModel::checkConnection,
-                    onSyncNow = viewModel::syncNow,
-                    onDailyCapChange = viewModel::updateDailyCap,
-                    onReminderChange = viewModel::updateReminder,
+                0 -> LookupTabRoute(viewModel = viewModel, listState = lookupListState)
+                1 -> ReviewTabRoute(viewModel = viewModel, listState = reviewListState)
+                2 -> VaultTabRoute(viewModel = viewModel, listState = vaultListState)
+                else -> SettingsTabRoute(
+                    viewModel = viewModel,
                     onRequestNotificationPermission = onRequestNotificationPermission,
-                    onAccentChange = viewModel::togglePreferredAccent,
-                    onThemeChange = viewModel::updateThemeMode,
                     listState = settingsListState,
                 )
             }
         }
     }
+
+    NuanceTabScaffold(
+        selectedTab = selectedTab,
+        dueCount = dueCount,
+        onSelectTab = viewModel::selectTab,
+        onReselectTab = onReselectTab,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) {
+        NuanceTabHost(
+            selectedTab = selectedTab,
+            tabCount = 4,
+            content = tabContent,
+        )
+    }
+}
+
+@Composable
+private fun LookupTabRoute(
+    viewModel: NuanceViewModel,
+    listState: LazyListState,
+) {
+    val state by viewModel.lookupState.collectAsState()
+    val audioState by viewModel.audioState.collectAsState()
+    val onPlayAudio = remember(viewModel) {
+        { text: String, accent: Accent -> viewModel.playAudio(text, accent) }
+    }
+
+    LookupScreen(
+        state = state,
+        audioState = audioState,
+        onQueryChange = viewModel::updateLookupQuery,
+        onSubmitQuery = viewModel::runLookup,
+        onClear = viewModel::clearLookupResult,
+        onToggleAccent = viewModel::togglePreferredAccent,
+        onOpenHistory = viewModel::openHistoryItem,
+        onSaveCandidate = viewModel::saveCandidate,
+        onPlayAudio = onPlayAudio,
+        listState = listState,
+    )
+}
+
+@Composable
+private fun ReviewTabRoute(
+    viewModel: NuanceViewModel,
+    listState: LazyListState,
+) {
+    val state by viewModel.reviewState.collectAsState()
+    val audioState by viewModel.audioState.collectAsState()
+    val preferredAccent by viewModel.preferredAccent.collectAsState()
+    val onGoToLookup = remember(viewModel) {
+        { viewModel.selectTab(0) }
+    }
+
+    ReviewScreen(
+        state = state,
+        audioState = audioState,
+        preferredAccent = preferredAccent,
+        onModeChange = viewModel::setReviewMode,
+        onRevealAnswer = viewModel::revealAnswer,
+        onApplySentenceChange = viewModel::updateApplySentence,
+        onEvaluateApply = viewModel::evaluateApply,
+        onSubmitRating = viewModel::submitReview,
+        onPlayAudio = viewModel::playAudio,
+        onGoToLookup = onGoToLookup,
+        listState = listState,
+    )
+}
+
+@Composable
+private fun VaultTabRoute(
+    viewModel: NuanceViewModel,
+    listState: LazyListState,
+) {
+    val state by viewModel.vaultState.collectAsState()
+    val audioState by viewModel.audioState.collectAsState()
+    val preferredAccent by viewModel.preferredAccent.collectAsState()
+
+    VaultScreen(
+        state = state,
+        audioState = audioState,
+        preferredAccent = preferredAccent,
+        onSearchChange = viewModel::updateVaultQuery,
+        onSelectTag = viewModel::selectVaultTag,
+        onOpenCard = viewModel::openVaultCard,
+        onPlayAudio = viewModel::playAudio,
+        onPracticeApply = viewModel::practiceCardInApply,
+        onDeleteCard = viewModel::deleteCard,
+        listState = listState,
+    )
+}
+
+@Composable
+private fun SettingsTabRoute(
+    viewModel: NuanceViewModel,
+    onRequestNotificationPermission: () -> Unit,
+    listState: LazyListState,
+) {
+    val state by viewModel.settingsState.collectAsState()
+
+    SettingsScreen(
+        state = state,
+        onSaveApiUrl = viewModel::saveApiBaseUrl,
+        onSaveToken = viewModel::saveToken,
+        onCheckConnection = viewModel::checkConnection,
+        onSyncNow = viewModel::syncNow,
+        onDailyCapChange = viewModel::updateDailyCap,
+        onReminderChange = viewModel::updateReminder,
+        onRequestNotificationPermission = onRequestNotificationPermission,
+        onAccentChange = viewModel::togglePreferredAccent,
+        onThemeChange = viewModel::updateThemeMode,
+        listState = listState,
+    )
 }

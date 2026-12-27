@@ -676,13 +676,15 @@ fun ReviewScreen(
     }
 }
 
+private val ReviewModeOptions = listOf(ReviewTabMode.QUICK, ReviewTabMode.APPLY)
+
 @Composable
 private fun ReviewModeToggle(
     selected: ReviewTabMode,
     onSelect: (ReviewTabMode) -> Unit,
 ) {
     LiquidSegmentedControl(
-        items = listOf(ReviewTabMode.QUICK, ReviewTabMode.APPLY),
+        items = ReviewModeOptions,
         selectedItem = selected,
         onSelect = onSelect,
         labelOf = { mode ->

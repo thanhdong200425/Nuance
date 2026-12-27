@@ -70,6 +70,9 @@ private data class HealthBannerState(
     val error: String?,
 )
 
+private val SettingsAccentOptions = listOf(Accent.US, Accent.UK)
+private val SettingsThemeModeOptions = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK)
+
 @Composable
 fun SettingsScreen(
     state: SettingsUiState,
@@ -487,7 +490,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 LiquidSegmentedControl(
-                    items = listOf(Accent.US, Accent.UK),
+                    items = SettingsAccentOptions,
                     selectedItem = s.preferredAccent,
                     onSelect = onAccentChange,
                     labelOf = { accent ->
@@ -508,7 +511,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 LiquidSegmentedControl(
-                    items = listOf(ThemeMode.SYSTEM, ThemeMode.LIGHT, ThemeMode.DARK),
+                    items = SettingsThemeModeOptions,
                     selectedItem = s.themeMode,
                     onSelect = onThemeChange,
                     labelOf = { mode ->

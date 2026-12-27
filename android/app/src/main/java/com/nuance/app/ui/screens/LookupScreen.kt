@@ -451,13 +451,15 @@ fun LookupScreen(
     }
 }
 
+private val AccentOptions = listOf(Accent.US, Accent.UK)
+
 @Composable
 private fun AccentSegmentedToggle(
     selected: Accent,
     onSelect: (Accent) -> Unit,
 ) {
     LiquidSegmentedControl(
-        items = listOf(Accent.US, Accent.UK),
+        items = AccentOptions,
         selectedItem = selected,
         onSelect = onSelect,
         labelOf = { if (it == Accent.US) "US" else "UK" },

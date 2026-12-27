@@ -1,5 +1,6 @@
 package com.nuance.app.ui
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -14,10 +15,15 @@ import com.nuance.app.data.model.LookupCandidate
 import com.nuance.app.data.model.LookupResponse
 import com.nuance.app.data.model.ThemeMode
 import com.nuance.app.data.repository.NuanceRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -28,6 +34,19 @@ enum class ReviewTabMode {
     APPLY,
 }
 
+@Immutable
+data class ThemeUiState(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val isLoaded: Boolean = false,
+)
+
+@Immutable
+data class SnackbarUiState(
+    val message: String? = null,
+    val undoDeletedCardId: String? = null,
+)
+
+@Immutable
 data class LookupUiState(
     val query: String = "",
     val isLoading: Boolean = false,
@@ -38,6 +57,7 @@ data class LookupUiState(
     val preferredAccent: Accent = Accent.US,
 )
 
+@Immutable
 data class ReviewUiState(
     val mode: ReviewTabMode = ReviewTabMode.QUICK,
     val currentCard: CardWithFsrs? = null,
@@ -53,6 +73,7 @@ data class ReviewUiState(
     val overrideCardId: String? = null,
 )
 
+@Immutable
 data class VaultUiState(
     val searchQuery: String = "",
     val selectedTag: String? = null,
@@ -63,6 +84,7 @@ data class VaultUiState(
     val selectedCard: CardWithFsrs? = null,
 )
 
+@Immutable
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val hasToken: Boolean = false,
@@ -73,6 +95,7 @@ data class SettingsUiState(
     val syncStatusMessage: String? = null,
 )
 
+@Immutable
 data class NuanceUiState(
     val selectedTab: Int = 0,
     val lookup: LookupUiState = LookupUiState(),
@@ -85,12 +108,14 @@ data class NuanceUiState(
     val isLoaded: Boolean = false,
 )
 
-private data class TransientState(
-    val selectedTab: Int = 0,
+private data class LookupTransient(
     val query: String = "",
     val isLookupLoading: Boolean = false,
     val lookupResult: LookupResponse? = null,
     val lookupError: String? = null,
+)
+
+private data class ReviewTransient(
     val reviewMode: ReviewTabMode = ReviewTabMode.QUICK,
     val isAnswerRevealed: Boolean = false,
     val applySentence: String = "",
@@ -98,16 +123,64 @@ private data class TransientState(
     val applyFeedback: ApplyEvaluateResponse? = null,
     val applyError: String? = null,
     val overrideReviewCardId: String? = null,
+)
+
+private data class VaultTransient(
     val vaultQuery: String = "",
     val vaultTag: String? = null,
     val selectedVaultCardId: String? = null,
+)
+
+private data class SettingsTransient(
     val isCheckingHealth: Boolean = false,
     val healthResult: HealthResponse? = null,
     val healthError: String? = null,
     val isSyncing: Boolean = false,
     val syncStatusMessage: String? = null,
-    val snackbarMessage: String? = null,
-    val undoDeletedCardId: String? = null,
+)
+
+private data class DerivedRepoSnapshot(
+    val now: Instant,
+    val cards: List<CardWithFsrs>,
+    val cardsById: Map<String, CardWithFsrs>,
+    val dueCards: List<CardWithFsrs>,
+    val savedTerms: Set<String>,
+    val allTags: List<String>,
+    val history: List<LookupResponse>,
+    val reviewedToday: Int,
+    val settings: AppSettings,
+    val hasToken: Boolean,
+)
+
+private data class LookupRepoSlice(
+    val history: List<LookupResponse>,
+    val savedTerms: Set<String>,
+    val preferredAccent: Accent,
+)
+
+private data class ReviewRepoSlice(
+    val now: Instant,
+    val cardsById: Map<String, CardWithFsrs>,
+    val dueCards: List<CardWithFsrs>,
+    val reviewedToday: Int,
+    val dailyCap: Int,
+)
+
+private data class ActiveReviewCardData(
+    val card: CardWithFsrs?,
+    val intervalPreviews: Map<Int, String>,
+)
+
+private data class VaultRepoSlice(
+    val cards: List<CardWithFsrs>,
+    val cardsById: Map<String, CardWithFsrs>,
+    val allTags: List<String>,
+    val dueCount: Int,
+)
+
+private data class SettingsRepoSlice(
+    val settings: AppSettings,
+    val hasToken: Boolean,
 )
 
 class NuanceViewModel(
@@ -115,133 +188,297 @@ class NuanceViewModel(
     initialTab: Int = 0,
 ) : ViewModel() {
 
-    private val transient = MutableStateFlow(TransientState(selectedTab = initialTab))
+    private val _selectedTab = MutableStateFlow(initialTab.coerceIn(0, 3))
+    val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
 
-    private val repoFlow = combine(
+    private val lookupTransient = MutableStateFlow(LookupTransient())
+    private val reviewTransient = MutableStateFlow(ReviewTransient())
+    private val vaultTransient = MutableStateFlow(VaultTransient())
+    private val settingsTransient = MutableStateFlow(SettingsTransient())
+
+    private val _snackbarState = MutableStateFlow(SnackbarUiState())
+    val snackbarState: StateFlow<SnackbarUiState> = _snackbarState.asStateFlow()
+
+    val audioState: StateFlow<AudioPlaybackState> = repository.audioState
+
+    private val derivedRepo: StateFlow<DerivedRepoSnapshot?> = combine(
         repository.cardsWithFsrs,
         repository.recentLookups,
         repository.observeReviewedTodayCount(),
         repository.settings,
         repository.hasToken,
     ) { cards, history, reviewedToday, settings, hasToken ->
-        RepoSnapshot(cards, history, reviewedToday, settings, hasToken)
-    }
-
-    val uiState: StateFlow<NuanceUiState> = combine(
-        repoFlow,
-        transient,
-        repository.audioState,
-    ) { repo, ui, audio ->
         val now = Instant.now()
-        val dueCards = repo.cards.filter { item ->
+        val cardsById = cards.associateBy { it.card.id }
+        val dueCards = cards.filter { item ->
             val dueAt = item.fsrsState?.dueAt ?: return@filter true
             runCatching { !Instant.parse(dueAt).isAfter(now) }.getOrDefault(true)
         }.sortedBy { item -> item.fsrsState?.dueAt ?: "" }
-
-        val savedTerms = repo.cards.map { it.card.term.trim().lowercase() }.toSet()
-
-        val activeReviewCard = when {
-            ui.overrideReviewCardId != null ->
-                repo.cards.firstOrNull { it.card.id == ui.overrideReviewCardId }
-            repo.reviewedToday >= repo.settings.dailyCap -> null
-            else -> dueCards.firstOrNull()
-        }
-
-        val previews = activeReviewCard?.let { card ->
-            val stateRecord = card.fsrsState?.toRecord() ?: FsrsScheduler.newState(card.card.id, now)
-            FsrsScheduler.previewIntervals(stateRecord, now)
-        }.orEmpty()
-
-        val allTags = repo.cards
+        val savedTerms = cards.map { it.card.term.trim().lowercase() }.toSet()
+        val allTags = cards
             .flatMap { it.card.tagsList() }
             .map { it.trim().removePrefix("#") }
             .filter { it.isNotEmpty() }
             .distinct()
             .sorted()
+        DerivedRepoSnapshot(
+            now = now,
+            cards = cards,
+            cardsById = cardsById,
+            dueCards = dueCards,
+            savedTerms = savedTerms,
+            allTags = allTags,
+            history = history,
+            reviewedToday = reviewedToday,
+            settings = settings,
+            hasToken = hasToken,
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = null,
+        )
 
-        val filteredVaultCards = repo.cards.filter { item ->
-            val matchesTag = ui.vaultTag == null || item.card.tagsList().any {
-                it.trim().removePrefix("#").equals(ui.vaultTag, ignoreCase = true)
+    val themeState: StateFlow<ThemeUiState> = derivedRepo
+        .map { repo ->
+            if (repo == null) {
+                ThemeUiState()
+            } else {
+                ThemeUiState(themeMode = repo.settings.themeMode, isLoaded = true)
             }
-            val q = ui.vaultQuery.trim().lowercase()
-            val matchesQuery = q.isEmpty() ||
-                item.card.term.lowercase().contains(q) ||
-                item.card.nuanceVi.lowercase().contains(q) ||
-                item.card.exampleEn.lowercase().contains(q) ||
-                item.card.exampleVi.lowercase().contains(q)
-            matchesTag && matchesQuery
         }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ThemeUiState(),
+        )
 
-        val selectedVaultCard = ui.selectedVaultCardId?.let { id ->
-            repo.cards.firstOrNull { it.card.id == id }
+    val dueCount: StateFlow<Int> = derivedRepo
+        .map { it?.dueCards?.size ?: 0 }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0,
+        )
+
+    val preferredAccent: StateFlow<Accent> = derivedRepo
+        .map { it?.settings?.preferredAccent ?: Accent.US }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = Accent.US,
+        )
+
+    private val lookupRepoSlice = derivedRepo
+        .map { repo ->
+            if (repo == null) {
+                null
+            } else {
+                LookupRepoSlice(
+                    history = repo.history,
+                    savedTerms = repo.savedTerms,
+                    preferredAccent = repo.settings.preferredAccent,
+                )
+            }
         }
+        .distinctUntilChanged()
 
-        NuanceUiState(
-            selectedTab = ui.selectedTab,
-            lookup = LookupUiState(
-                query = ui.query,
-                isLoading = ui.isLookupLoading,
-                result = ui.lookupResult,
-                error = ui.lookupError,
-                recentLookups = repo.history,
-                savedTerms = savedTerms,
-                preferredAccent = repo.settings.preferredAccent,
-            ),
-            review = ReviewUiState(
-                mode = ui.reviewMode,
-                currentCard = activeReviewCard,
-                dueCount = dueCards.size,
-                reviewedToday = repo.reviewedToday,
-                dailyCap = repo.settings.dailyCap,
-                isAnswerRevealed = ui.isAnswerRevealed,
-                intervalPreviews = previews,
-                applySentence = ui.applySentence,
-                isEvaluating = ui.isEvaluating,
-                applyFeedback = ui.applyFeedback,
-                applyError = ui.applyError,
-                overrideCardId = ui.overrideReviewCardId,
-            ),
-            vault = VaultUiState(
-                searchQuery = ui.vaultQuery,
-                selectedTag = ui.vaultTag,
-                availableTags = allTags,
-                cards = filteredVaultCards,
-                totalCount = repo.cards.size,
-                dueCount = dueCards.size,
-                selectedCard = selectedVaultCard,
-            ),
-            settings = SettingsUiState(
-                settings = repo.settings,
-                hasToken = repo.hasToken,
-                isCheckingHealth = ui.isCheckingHealth,
-                healthResult = ui.healthResult,
-                healthError = ui.healthError,
-                isSyncing = ui.isSyncing,
-                syncStatusMessage = ui.syncStatusMessage,
-            ),
-            audio = audio,
-            snackbarMessage = ui.snackbarMessage,
-            undoDeletedCardId = ui.undoDeletedCardId,
-            isLoaded = true,
+    val lookupState: StateFlow<LookupUiState> = combine(
+        lookupRepoSlice,
+        lookupTransient,
+    ) { repo, ui ->
+        LookupUiState(
+            query = ui.query,
+            isLoading = ui.isLookupLoading,
+            result = ui.lookupResult,
+            error = ui.lookupError,
+            recentLookups = repo?.history.orEmpty(),
+            savedTerms = repo?.savedTerms.orEmpty(),
+            preferredAccent = repo?.preferredAccent ?: Accent.US,
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = NuanceUiState(selectedTab = initialTab),
+        initialValue = LookupUiState(),
+    )
+
+    private val reviewRepoSlice = derivedRepo
+        .map { repo ->
+            if (repo == null) {
+                null
+            } else {
+                ReviewRepoSlice(
+                    now = repo.now,
+                    cardsById = repo.cardsById,
+                    dueCards = repo.dueCards,
+                    reviewedToday = repo.reviewedToday,
+                    dailyCap = repo.settings.dailyCap,
+                )
+            }
+        }
+        .distinctUntilChanged()
+
+    private val activeReviewCardFlow = combine(
+        reviewRepoSlice,
+        reviewTransient.map { it.overrideReviewCardId }.distinctUntilChanged(),
+    ) { repo, overrideCardId ->
+        val activeCard = when {
+            repo == null -> null
+            overrideCardId != null -> repo.cardsById[overrideCardId]
+            repo.reviewedToday >= repo.dailyCap -> null
+            else -> repo.dueCards.firstOrNull()
+        }
+        activeCard to repo?.now
+    }
+        .distinctUntilChanged()
+        .map { (activeCard, now) ->
+            val previews = activeCard?.let { card ->
+                val effectiveNow = now ?: Instant.now()
+                val stateRecord = card.fsrsState?.toRecord() ?: FsrsScheduler.newState(card.card.id, effectiveNow)
+                FsrsScheduler.previewIntervals(stateRecord, effectiveNow)
+            }.orEmpty()
+            ActiveReviewCardData(card = activeCard, intervalPreviews = previews)
+        }
+        .flowOn(Dispatchers.Default)
+
+    val reviewState: StateFlow<ReviewUiState> = combine(
+        reviewRepoSlice,
+        activeReviewCardFlow,
+        reviewTransient,
+    ) { repo, activeData, ui ->
+        ReviewUiState(
+            mode = ui.reviewMode,
+            currentCard = activeData.card,
+            dueCount = repo?.dueCards?.size ?: 0,
+            reviewedToday = repo?.reviewedToday ?: 0,
+            dailyCap = repo?.dailyCap ?: 15,
+            isAnswerRevealed = ui.isAnswerRevealed,
+            intervalPreviews = activeData.intervalPreviews,
+            applySentence = ui.applySentence,
+            isEvaluating = ui.isEvaluating,
+            applyFeedback = ui.applyFeedback,
+            applyError = ui.applyError,
+            overrideCardId = ui.overrideReviewCardId,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = ReviewUiState(),
+    )
+
+    private val vaultRepoSlice = derivedRepo
+        .map { repo ->
+            if (repo == null) {
+                null
+            } else {
+                VaultRepoSlice(
+                    cards = repo.cards,
+                    cardsById = repo.cardsById,
+                    allTags = repo.allTags,
+                    dueCount = repo.dueCards.size,
+                )
+            }
+        }
+        .distinctUntilChanged()
+
+    val vaultState: StateFlow<VaultUiState> = combine(
+        vaultRepoSlice,
+        vaultTransient,
+    ) { repo, ui ->
+        if (repo == null) {
+            VaultUiState(
+                searchQuery = ui.vaultQuery,
+                selectedTag = ui.vaultTag,
+            )
+        } else {
+            val q = ui.vaultQuery.trim().lowercase()
+            val selectedTag = ui.vaultTag
+            val filteredCards = if (selectedTag == null && q.isEmpty()) {
+                repo.cards
+            } else {
+                repo.cards.filter { item ->
+                    val matchesTag = selectedTag == null || item.card.tagsList().any {
+                        it.trim().removePrefix("#").equals(selectedTag, ignoreCase = true)
+                    }
+                    val matchesQuery = q.isEmpty() ||
+                        item.card.term.lowercase().contains(q) ||
+                        item.card.nuanceVi.lowercase().contains(q) ||
+                        item.card.exampleEn.lowercase().contains(q) ||
+                        item.card.exampleVi.lowercase().contains(q)
+                    matchesTag && matchesQuery
+                }
+            }
+            val selectedCard = ui.selectedVaultCardId?.let { repo.cardsById[it] }
+            VaultUiState(
+                searchQuery = ui.vaultQuery,
+                selectedTag = selectedTag,
+                availableTags = repo.allTags,
+                cards = filteredCards,
+                totalCount = repo.cards.size,
+                dueCount = repo.dueCount,
+                selectedCard = selectedCard,
+            )
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = VaultUiState(),
+        )
+
+    private val settingsRepoSlice = derivedRepo
+        .map { repo ->
+            if (repo == null) {
+                null
+            } else {
+                SettingsRepoSlice(
+                    settings = repo.settings,
+                    hasToken = repo.hasToken,
+                )
+            }
+        }
+        .distinctUntilChanged()
+
+    val settingsState: StateFlow<SettingsUiState> = combine(
+        settingsRepoSlice,
+        settingsTransient,
+    ) { repo, ui ->
+        SettingsUiState(
+            settings = repo?.settings ?: AppSettings(),
+            hasToken = repo?.hasToken ?: false,
+            isCheckingHealth = ui.isCheckingHealth,
+            healthResult = ui.healthResult,
+            healthError = ui.healthError,
+            isSyncing = ui.isSyncing,
+            syncStatusMessage = ui.syncStatusMessage,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = SettingsUiState(),
     )
 
     fun selectTab(index: Int) {
-        transient.update { it.copy(selectedTab = index) }
+        val clamped = index.coerceIn(0, 3)
+        if (_selectedTab.value != clamped) {
+            _selectedTab.value = clamped
+        }
     }
 
     fun updateLookupQuery(value: String) {
-        transient.update { it.copy(query = value, lookupError = null) }
+        lookupTransient.update { it.copy(query = value, lookupError = null) }
     }
 
     fun runLookup(explicitQuery: String? = null) {
-        val q = (explicitQuery ?: transient.value.query).trim()
+        val q = (explicitQuery ?: lookupTransient.value.query).trim()
         if (q.isEmpty()) return
-        transient.update {
+        lookupTransient.update {
             it.copy(
                 query = q,
                 isLookupLoading = true,
@@ -251,7 +488,7 @@ class NuanceViewModel(
         viewModelScope.launch {
             repository.lookup(q)
                 .onSuccess { res ->
-                    transient.update {
+                    lookupTransient.update {
                         it.copy(
                             isLookupLoading = false,
                             lookupResult = res,
@@ -260,7 +497,7 @@ class NuanceViewModel(
                     }
                 }
                 .onFailure { err ->
-                    transient.update {
+                    lookupTransient.update {
                         it.copy(
                             isLookupLoading = false,
                             lookupError = err.message ?: "Tra cứu thất bại.",
@@ -271,7 +508,7 @@ class NuanceViewModel(
     }
 
     fun openHistoryItem(item: LookupResponse) {
-        transient.update {
+        lookupTransient.update {
             it.copy(
                 query = item.query,
                 lookupResult = item,
@@ -281,18 +518,16 @@ class NuanceViewModel(
     }
 
     fun clearLookupResult() {
-        transient.update { it.copy(query = "", lookupResult = null, lookupError = null) }
+        lookupTransient.update { it.copy(query = "", lookupResult = null, lookupError = null) }
     }
 
     fun saveCandidate(candidate: LookupCandidate, sourceQuery: String) {
         viewModelScope.launch {
             repository.saveCandidate(candidate, sourceQuery)
-            transient.update {
-                it.copy(
-                    snackbarMessage = "Đã lưu “${candidate.term}” vào kho FSRS",
-                    undoDeletedCardId = null,
-                )
-            }
+            _snackbarState.value = SnackbarUiState(
+                message = "Đã lưu “${candidate.term}” vào kho FSRS",
+                undoDeletedCardId = null,
+            )
         }
     }
 
@@ -309,7 +544,7 @@ class NuanceViewModel(
     }
 
     fun setReviewMode(mode: ReviewTabMode) {
-        transient.update {
+        reviewTransient.update {
             it.copy(
                 reviewMode = mode,
                 isAnswerRevealed = false,
@@ -319,19 +554,19 @@ class NuanceViewModel(
     }
 
     fun revealAnswer() {
-        transient.update { it.copy(isAnswerRevealed = true) }
+        reviewTransient.update { it.copy(isAnswerRevealed = true) }
     }
 
     fun updateApplySentence(sentence: String) {
-        transient.update { it.copy(applySentence = sentence, applyError = null) }
+        reviewTransient.update { it.copy(applySentence = sentence, applyError = null) }
     }
 
     fun evaluateApply() {
-        val card = uiState.value.review.currentCard ?: return
-        val sentence = transient.value.applySentence.trim()
+        val card = reviewState.value.currentCard ?: return
+        val sentence = reviewTransient.value.applySentence.trim()
         if (sentence.isEmpty()) return
 
-        transient.update { it.copy(isEvaluating = true, applyError = null) }
+        reviewTransient.update { it.copy(isEvaluating = true, applyError = null) }
         viewModelScope.launch {
             repository.evaluateApply(
                 cardId = card.card.id,
@@ -340,7 +575,7 @@ class NuanceViewModel(
                 userSentence = sentence,
             )
                 .onSuccess { feedback ->
-                    transient.update {
+                    reviewTransient.update {
                         it.copy(
                             isEvaluating = false,
                             applyFeedback = feedback,
@@ -349,7 +584,7 @@ class NuanceViewModel(
                     }
                 }
                 .onFailure { err ->
-                    transient.update {
+                    reviewTransient.update {
                         it.copy(
                             isEvaluating = false,
                             applyError = err.message ?: "Chấm câu thất bại.",
@@ -360,10 +595,11 @@ class NuanceViewModel(
     }
 
     fun submitReview(rating: Int) {
-        val card = uiState.value.review.currentCard ?: return
-        val mode = if (transient.value.reviewMode == ReviewTabMode.APPLY) "apply" else "cloze"
-        val sentence = transient.value.applySentence.takeIf { mode == "apply" && it.isNotBlank() }
-        val feedback = transient.value.applyFeedback.takeIf { mode == "apply" }
+        val card = reviewState.value.currentCard ?: return
+        val currentReview = reviewTransient.value
+        val mode = if (currentReview.reviewMode == ReviewTabMode.APPLY) "apply" else "cloze"
+        val sentence = currentReview.applySentence.takeIf { mode == "apply" && it.isNotBlank() }
+        val feedback = currentReview.applyFeedback.takeIf { mode == "apply" }
 
         viewModelScope.launch {
             repository.submitReview(
@@ -373,25 +609,26 @@ class NuanceViewModel(
                 userSentence = sentence,
                 aiFeedback = feedback,
             )
-            transient.update {
+            reviewTransient.update {
                 it.copy(
                     isAnswerRevealed = false,
                     applySentence = "",
                     applyFeedback = null,
                     applyError = null,
                     overrideReviewCardId = null,
-                    snackbarMessage = "Đã ghi nhận lượt ôn “${card.card.term}”",
-                    undoDeletedCardId = null,
                 )
             }
+            _snackbarState.value = SnackbarUiState(
+                message = "Đã ghi nhận lượt ôn “${card.card.term}”",
+                undoDeletedCardId = null,
+            )
         }
     }
 
     fun practiceCardInApply(cardId: String) {
-        transient.update {
+        vaultTransient.update { it.copy(selectedVaultCardId = null) }
+        reviewTransient.update {
             it.copy(
-                selectedVaultCardId = null,
-                selectedTab = 1,
                 reviewMode = ReviewTabMode.APPLY,
                 overrideReviewCardId = cardId,
                 applySentence = "",
@@ -400,71 +637,69 @@ class NuanceViewModel(
                 isAnswerRevealed = false,
             )
         }
+        _selectedTab.value = 1
     }
 
     fun updateVaultQuery(query: String) {
-        transient.update { it.copy(vaultQuery = query) }
+        vaultTransient.update { it.copy(vaultQuery = query) }
     }
 
     fun selectVaultTag(tag: String?) {
-        transient.update { it.copy(vaultTag = if (it.vaultTag == tag) null else tag) }
+        vaultTransient.update { it.copy(vaultTag = if (it.vaultTag == tag) null else tag) }
     }
 
     fun openVaultCard(cardId: String?) {
-        transient.update { it.copy(selectedVaultCardId = cardId) }
+        vaultTransient.update { it.copy(selectedVaultCardId = cardId) }
     }
 
     fun deleteCard(cardId: String, term: String) {
         viewModelScope.launch {
             repository.deleteCard(cardId)
-            transient.update {
-                it.copy(
-                    selectedVaultCardId = null,
-                    snackbarMessage = "Đã xóa “$term”",
-                    undoDeletedCardId = cardId,
-                )
-            }
+            vaultTransient.update { it.copy(selectedVaultCardId = null) }
+            _snackbarState.value = SnackbarUiState(
+                message = "Đã xóa “$term”",
+                undoDeletedCardId = cardId,
+            )
         }
     }
 
     fun undoDelete() {
-        val id = transient.value.undoDeletedCardId ?: return
+        val id = _snackbarState.value.undoDeletedCardId ?: return
         viewModelScope.launch {
             repository.restoreCard(id)
-            transient.update {
-                it.copy(
-                    snackbarMessage = "Đã khôi phục thẻ",
-                    undoDeletedCardId = null,
-                )
-            }
+            _snackbarState.value = SnackbarUiState(
+                message = "Đã khôi phục thẻ",
+                undoDeletedCardId = null,
+            )
         }
     }
 
     fun saveApiBaseUrl(url: String) {
         viewModelScope.launch {
             repository.updateApiBaseUrl(url)
-            transient.update { it.copy(snackbarMessage = "Đã lưu Backend URL", undoDeletedCardId = null) }
+            _snackbarState.value = SnackbarUiState(
+                message = "Đã lưu Backend URL",
+                undoDeletedCardId = null,
+            )
         }
     }
 
     fun saveToken(token: String) {
         viewModelScope.launch {
             repository.saveToken(token)
-            transient.update {
-                it.copy(
-                    snackbarMessage = if (token.isBlank()) "Đã xóa token" else "Đã mã hóa & lưu token vào Keystore",
-                    undoDeletedCardId = null,
-                )
-            }
+            _snackbarState.value = SnackbarUiState(
+                message = if (token.isBlank()) "Đã xóa token" else "Đã mã hóa & lưu token vào Keystore",
+                undoDeletedCardId = null,
+            )
         }
     }
 
     fun checkConnection(overrideUrl: String? = null) {
-        transient.update { it.copy(isCheckingHealth = true, healthError = null) }
+        settingsTransient.update { it.copy(isCheckingHealth = true, healthError = null) }
         viewModelScope.launch {
             repository.checkConnection(overrideUrl)
                 .onSuccess { health ->
-                    transient.update {
+                    settingsTransient.update {
                         it.copy(
                             isCheckingHealth = false,
                             healthResult = health,
@@ -473,7 +708,7 @@ class NuanceViewModel(
                     }
                 }
                 .onFailure { err ->
-                    transient.update {
+                    settingsTransient.update {
                         it.copy(
                             isCheckingHealth = false,
                             healthResult = null,
@@ -485,11 +720,11 @@ class NuanceViewModel(
     }
 
     fun syncNow() {
-        transient.update { it.copy(isSyncing = true, syncStatusMessage = null) }
+        settingsTransient.update { it.copy(isSyncing = true, syncStatusMessage = null) }
         viewModelScope.launch {
             repository.syncNow()
                 .onSuccess { summary ->
-                    transient.update {
+                    settingsTransient.update {
                         it.copy(
                             isSyncing = false,
                             syncStatusMessage = "Đã đồng bộ ↑${summary.pushedCards} thẻ / ↓${summary.pulledCards} thẻ · ↑${summary.pushedLogs} lượt ôn",
@@ -497,7 +732,7 @@ class NuanceViewModel(
                     }
                 }
                 .onFailure { err ->
-                    transient.update {
+                    settingsTransient.update {
                         it.copy(
                             isSyncing = false,
                             syncStatusMessage = err.message ?: "Đồng bộ thất bại.",
@@ -520,21 +755,13 @@ class NuanceViewModel(
     }
 
     fun clearSnackbar() {
-        transient.update { it.copy(snackbarMessage = null, undoDeletedCardId = null) }
+        _snackbarState.value = SnackbarUiState()
     }
 
     override fun onCleared() {
         repository.stopAudio()
         super.onCleared()
     }
-
-    private data class RepoSnapshot(
-        val cards: List<CardWithFsrs>,
-        val history: List<LookupResponse>,
-        val reviewedToday: Int,
-        val settings: AppSettings,
-        val hasToken: Boolean,
-    )
 
     class Factory(
         private val repository: NuanceRepository,

@@ -1,6 +1,7 @@
 package com.nuance.app.data.local
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -19,6 +20,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
     name = "nuance_settings",
 )
 
+@Immutable
 data class AppSettings(
     val apiBaseUrl: String = BuildConfig.DEFAULT_API_BASE_URL,
     val preferredAccent: Accent = Accent.US,

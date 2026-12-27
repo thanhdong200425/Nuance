@@ -23,7 +23,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,14 +41,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -88,39 +86,44 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+private val PillCapsuleShape = RoundedCornerShape(999.dp)
+
 object NuanceMotion {
-    val LiquidLeadSpring: SpringSpec<Float> = spring(dampingRatio = 0.80f, stiffness = 560f)
-    val LiquidTrailSpring: SpringSpec<Float> = spring(dampingRatio = 0.84f, stiffness = 320f)
-    val DragLiftSpring: SpringSpec<Float> = spring(dampingRatio = 0.76f, stiffness = 500f)
-    val PressScaleSpring: SpringSpec<Float> = spring(dampingRatio = 0.72f, stiffness = 620f)
+    val LiquidLeadSpring: SpringSpec<Float> = spring(dampingRatio = 0.82f, stiffness = 700f)
+    val LiquidTrailSpring: SpringSpec<Float> = spring(dampingRatio = 0.85f, stiffness = 420f)
+    val DragLiftSpring: SpringSpec<Float> = spring(dampingRatio = 0.78f, stiffness = 580f)
+    val PressScaleSpring: SpringSpec<Float> = spring(dampingRatio = 0.76f, stiffness = 700f)
     val ProgressSpring: SpringSpec<Float> = spring(dampingRatio = 0.88f, stiffness = 280f)
     val ExpandSpring: SpringSpec<IntSize> = spring(dampingRatio = 0.84f, stiffness = 420f)
     val CollapseSpring: SpringSpec<IntSize> = spring(dampingRatio = 0.90f, stiffness = 480f)
     val ColorSpec: TweenSpec<Color> = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+    val TabTransitionSpec: TweenSpec<Float> = tween(durationMillis = 175, easing = FastOutSlowInEasing)
 
     fun directionalSlideFade(
         movingForward: Boolean,
         slideFraction: Float = 0.08f,
     ): ContentTransform {
         val enter = slideInHorizontally(
-            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         ) { fullWidth ->
             val offset = (fullWidth * slideFraction).roundToInt()
             if (movingForward) offset else -offset
         } + fadeIn(
-            animationSpec = tween(durationMillis = 220, easing = LinearOutSlowInEasing),
+            animationSpec = tween(durationMillis = 170, easing = LinearOutSlowInEasing),
         )
         val exit = slideOutHorizontally(
-            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         ) { fullWidth ->
             val offset = (fullWidth * (slideFraction * 0.75f)).roundToInt()
             if (movingForward) -offset else offset
         } + fadeOut(
-            animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing),
+            animationSpec = tween(durationMillis = 120, easing = FastOutLinearInEasing),
         )
         return ContentTransform(
             targetContentEnter = enter,
@@ -189,14 +192,15 @@ fun Modifier.pressScale(
     enabled: Boolean = true,
 ): Modifier = composed {
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (enabled && isPressed) pressedScale else 1f,
         animationSpec = NuanceMotion.PressScaleSpring,
         label = "pressScale",
     )
     graphicsLayer {
-        scaleX = scale
-        scaleY = scale
+        val s = scaleState.value
+        scaleX = s
+        scaleY = s
     }
 }
 
@@ -232,30 +236,40 @@ fun <T> LiquidSegmentedControl(
 
     var isDragging by remember { mutableStateOf(false) }
     var isPressed by remember { mutableStateOf(false) }
-    var pendingIndex by remember { mutableStateOf<Int?>(null) }
-    var trackWidthPx by remember { mutableFloatStateOf(0f) }
-    var trackHeightPx by remember { mutableFloatStateOf(0f) }
+    var targetIndex by remember { mutableIntStateOf(selectedIndex) }
+    var hoveredIndexState by remember { mutableIntStateOf(selectedIndex) }
 
     val currentItems by rememberUpdatedState(items)
     val currentSelectedIndex by rememberUpdatedState(selectedIndex)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentTouchSlop by rememberUpdatedState(viewConfig.touchSlop)
+    val currentTrackPadding by rememberUpdatedState(trackPadding)
 
-    LaunchedEffect(selectedIndex) {
-        if (pendingIndex == selectedIndex) {
-            pendingIndex = null
-        }
+    val sheenBrush = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color.White,
+                Color.Transparent,
+            ),
+        )
     }
 
-    LaunchedEffect(selectedIndex, items.size, isDragging, pendingIndex) {
+    LaunchedEffect(selectedIndex) {
+        targetIndex = selectedIndex
+    }
+
+    LaunchedEffect(targetIndex, items.size, isDragging) {
         if (isDragging) return@LaunchedEffect
         val maxIdx = (items.size - 1).coerceAtLeast(0)
-        val targetIndex = (pendingIndex ?: selectedIndex).coerceIn(0, maxIdx)
-        val targetLeft = targetIndex.toFloat()
+        val clampedTarget = targetIndex.coerceIn(0, maxIdx)
+        val targetLeft = clampedTarget.toFloat()
         val targetRight = targetLeft + 1f
         if (pillLeft.value > maxIdx.toFloat() || pillRight.value > items.size.toFloat()) {
             pillLeft.snapTo(targetLeft)
             pillRight.snapTo(targetRight)
+            return@LaunchedEffect
+        }
+        if (abs(pillLeft.value - targetLeft) < 0.0005f && abs(pillRight.value - targetRight) < 0.0005f) {
             return@LaunchedEffect
         }
         val movingRight = targetLeft > pillLeft.value
@@ -265,7 +279,7 @@ fun <T> LiquidSegmentedControl(
         launch { pillRight.animateTo(targetRight, rightSpec) }
     }
 
-    val dragScale by animateFloatAsState(
+    val dragScaleState = animateFloatAsState(
         targetValue = when {
             isDragging -> 1.035f
             isPressed -> 0.985f
@@ -274,7 +288,6 @@ fun <T> LiquidSegmentedControl(
         animationSpec = NuanceMotion.DragLiftSpring,
         label = "segmentedDragScale",
     )
-    val dragSheenAlpha = ((dragScale - 1f) / 0.035f).coerceIn(0f, 1f) * 0.14f
 
     val containerWidthModifier = if (equalWidth) Modifier else Modifier.width(IntrinsicSize.Max)
 
@@ -284,117 +297,121 @@ fun <T> LiquidSegmentedControl(
             .clip(trackShape)
             .background(trackColor, trackShape)
             .border(1.dp, trackBorderColor, trackShape)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val list = currentItems
+                    val padPx = currentTrackPadding.toPx()
+                    val innerWidth = (size.width - 2f * padPx).coerceAtLeast(1f)
+                    val verticalSlopPx = 24.dp.toPx()
+                    if (size.width <= 0 || list.isEmpty()) return@awaitEachGesture
+
+                    val slotWidth = innerWidth / list.size
+                    val startPos = down.position
+                    var prevX = down.position.x - padPx
+                    var hoveredIndex = ((down.position.x - padPx) / slotWidth)
+                        .toInt()
+                        .coerceIn(0, list.lastIndex)
+                    var localDragging = false
+                    var abortedForScroll = false
+                    var committedIndex: Int? = null
+                    var dragSnapJob: Job? = null
+                    hoveredIndexState = hoveredIndex
+                    isPressed = true
+
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                if (localDragging) {
+                                    change.consume()
+                                    committedIndex = hoveredIndex
+                                    targetIndex = hoveredIndex
+                                    if (hoveredIndex != currentSelectedIndex) {
+                                        haptics.selectionCommit()
+                                        currentOnSelect(list[hoveredIndex])
+                                    }
+                                } else if (change.position.y in -verticalSlopPx..(size.height + verticalSlopPx)) {
+                                    val tappedIndex = ((change.position.x - padPx) / slotWidth)
+                                        .toInt()
+                                        .coerceIn(0, list.lastIndex)
+                                    committedIndex = tappedIndex
+                                    if (tappedIndex != currentSelectedIndex) {
+                                        targetIndex = tappedIndex
+                                        haptics.selectionCommit()
+                                        currentOnSelect(list[tappedIndex])
+                                    }
+                                }
+                                break
+                            }
+
+                            val dx = change.position.x - startPos.x
+                            val dy = change.position.y - startPos.y
+                            val slop = currentTouchSlop
+
+                            if (!localDragging) {
+                                if (abs(dy) > slop && abs(dy) > abs(dx)) {
+                                    abortedForScroll = true
+                                    break
+                                }
+                                if (abs(dx) > slop && abs(dx) >= abs(dy)) {
+                                    localDragging = true
+                                    isDragging = true
+                                    change.consume()
+                                }
+                            }
+
+                            if (localDragging) {
+                                change.consume()
+                                val localX = change.position.x - padPx
+                                val centerSlot = (localX / slotWidth)
+                                    .coerceIn(0.5f, list.size - 0.5f)
+                                val stretch = ((localX - prevX) / slotWidth * 0.25f)
+                                    .coerceIn(-0.08f, 0.08f)
+                                prevX = localX
+                                val dragL = (centerSlot - 0.5f + minOf(0f, stretch))
+                                    .coerceIn(0f, (list.size - 1).toFloat())
+                                val dragR = (centerSlot + 0.5f + maxOf(0f, stretch))
+                                    .coerceIn(1f, list.size.toFloat())
+                                dragSnapJob?.cancel()
+                                dragSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    pillLeft.snapTo(dragL)
+                                    pillRight.snapTo(dragR)
+                                }
+                                val newHover = centerSlot.toInt().coerceIn(0, list.lastIndex)
+                                if (newHover != hoveredIndex) {
+                                    hoveredIndex = newHover
+                                    hoveredIndexState = newHover
+                                    haptics.boundaryTick()
+                                }
+                            }
+                        }
+                    } finally {
+                        dragSnapJob?.cancel()
+                        if (!abortedForScroll && localDragging) {
+                            targetIndex = (committedIndex ?: currentSelectedIndex)
+                                .coerceIn(0, list.lastIndex)
+                        }
+                        isDragging = false
+                        isPressed = false
+                    }
+                }
+            }
             .padding(trackPadding),
     ) {
+        val visualSelectedIndex = if (isDragging) hoveredIndexState else targetIndex
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .onSizeChanged {
-                    trackWidthPx = it.width.toFloat()
-                    trackHeightPx = it.height.toFloat()
-                }
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val list = currentItems
-                        if (trackWidthPx <= 0f || list.isEmpty()) return@awaitEachGesture
-                        val slotWidth = trackWidthPx / list.size
-                        val startPos = down.position
-                        var prevX = down.position.x
-                        var hoveredIndex = (down.position.x / slotWidth).toInt().coerceIn(0, list.lastIndex)
-                        var localDragging = false
-                        var abortedForScroll = false
-                        var committedIndex: Int? = null
-                        isPressed = true
-
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    if (localDragging) {
-                                        change.consume()
-                                        committedIndex = hoveredIndex
-                                        if (hoveredIndex != currentSelectedIndex) {
-                                            pendingIndex = hoveredIndex
-                                            haptics.selectionCommit()
-                                            currentOnSelect(list[hoveredIndex])
-                                        }
-                                    } else if (change.position.y in -24f..(trackHeightPx + 24f)) {
-                                        val tappedIndex = (change.position.x / slotWidth)
-                                            .toInt()
-                                            .coerceIn(0, list.lastIndex)
-                                        committedIndex = tappedIndex
-                                        if (tappedIndex != currentSelectedIndex) {
-                                            pendingIndex = tappedIndex
-                                            haptics.selectionCommit()
-                                            currentOnSelect(list[tappedIndex])
-                                        }
-                                    }
-                                    break
-                                }
-
-                                val dx = change.position.x - startPos.x
-                                val dy = change.position.y - startPos.y
-                                val slop = currentTouchSlop
-
-                                if (!localDragging) {
-                                    if (abs(dy) > slop && abs(dy) > abs(dx)) {
-                                        abortedForScroll = true
-                                        break
-                                    }
-                                    if (abs(dx) > slop && abs(dx) >= abs(dy)) {
-                                        localDragging = true
-                                        isDragging = true
-                                        change.consume()
-                                    }
-                                }
-
-                                if (localDragging) {
-                                    change.consume()
-                                    val centerSlot = (change.position.x / slotWidth)
-                                        .coerceIn(0.5f, list.size - 0.5f)
-                                    val stretch = ((change.position.x - prevX) / slotWidth * 0.25f)
-                                        .coerceIn(-0.08f, 0.08f)
-                                    prevX = change.position.x
-                                    val dragL = (centerSlot - 0.5f + minOf(0f, stretch))
-                                        .coerceIn(0f, (list.size - 1).toFloat())
-                                    val dragR = (centerSlot + 0.5f + maxOf(0f, stretch))
-                                        .coerceIn(1f, list.size.toFloat())
-                                    scope.launch {
-                                        pillLeft.snapTo(dragL)
-                                        pillRight.snapTo(dragR)
-                                    }
-                                    val newHover = centerSlot.toInt().coerceIn(0, list.lastIndex)
-                                    if (newHover != hoveredIndex) {
-                                        hoveredIndex = newHover
-                                        haptics.boundaryTick()
-                                    }
-                                }
-                            }
-                        } finally {
-                            isDragging = false
-                            isPressed = false
-                            if (!abortedForScroll && localDragging) {
-                                val settleIdx = (committedIndex ?: currentSelectedIndex)
-                                    .coerceIn(0, list.lastIndex)
-                                val targetL = settleIdx.toFloat()
-                                val targetR = targetL + 1f
-                                val movingRight = targetL > pillLeft.value
-                                val lSpec = if (movingRight) NuanceMotion.LiquidTrailSpring else NuanceMotion.LiquidLeadSpring
-                                val rSpec = if (movingRight) NuanceMotion.LiquidLeadSpring else NuanceMotion.LiquidTrailSpring
-                                scope.launch { pillLeft.animateTo(targetL, lSpec) }
-                                scope.launch { pillRight.animateTo(targetR, rSpec) }
-                            }
-                        }
-                    }
-                }
                 .drawBehind {
                     val slotWidth = size.width / items.size
                     val leftPx = pillLeft.value * slotWidth
                     val rightPx = pillRight.value * slotWidth
                     val pillW = (rightPx - leftPx).coerceAtLeast(0f)
                     if (pillW > 0f) {
+                        val dragScale = dragScaleState.value
+                        val dragSheenAlpha = ((dragScale - 1f) / 0.035f).coerceIn(0f, 1f) * 0.14f
                         val centerX = (leftPx + rightPx) / 2f
                         scale(
                             scaleX = dragScale,
@@ -411,12 +428,8 @@ fun <T> LiquidSegmentedControl(
                                 if (dragSheenAlpha > 0.001f) {
                                     drawOutline(
                                         outline = outline,
-                                        brush = Brush.verticalGradient(
-                                            listOf(
-                                                Color.White.copy(alpha = dragSheenAlpha),
-                                                Color.Transparent,
-                                            ),
-                                        ),
+                                        brush = sheenBrush,
+                                        alpha = dragSheenAlpha,
                                     )
                                 }
                                 if (thumbBorderColor != null) {
@@ -436,9 +449,12 @@ fun <T> LiquidSegmentedControl(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 items.forEachIndexed { index, item ->
-                    val overlap = (minOf(pillRight.value, index + 1f) - maxOf(pillLeft.value, index.toFloat()))
-                        .coerceIn(0f, 1f)
-                    val contentColor = lerp(unselectedTextColor, selectedTextColor, overlap)
+                    val isVisualSelected = index == visualSelectedIndex
+                    val resolvedStyle = remember(textStyle, isVisualSelected) {
+                        textStyle.copy(
+                            fontWeight = if (isVisualSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -447,7 +463,7 @@ fun <T> LiquidSegmentedControl(
                                 selected = index == selectedIndex
                                 onClick {
                                     if (index != selectedIndex) {
-                                        pendingIndex = index
+                                        targetIndex = index
                                         haptics.selectionCommit()
                                         onSelect(item)
                                     }
@@ -457,11 +473,14 @@ fun <T> LiquidSegmentedControl(
                             .padding(itemPadding),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
+                        BasicText(
                             text = labelOf(item),
-                            style = textStyle,
-                            fontWeight = if (overlap > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
-                            color = contentColor,
+                            style = resolvedStyle,
+                            color = {
+                                val overlap = (minOf(pillRight.value, index + 1f) - maxOf(pillLeft.value, index.toFloat()))
+                                    .coerceIn(0f, 1f)
+                                lerp(unselectedTextColor, selectedTextColor, overlap)
+                            },
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -483,7 +502,8 @@ fun LiquidScrollableTagBar(
 
     val haptics = rememberNuanceHaptics()
     val scrollState = rememberScrollState()
-    val bounds = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val bounds = remember { HashMap<Int, Pair<Float, Float>>() }
+    var boundsVersion by remember { mutableIntStateOf(0) }
 
     var viewportWidthPx by remember { mutableFloatStateOf(0f) }
     var hasInitializedPill by remember { mutableStateOf(false) }
@@ -500,28 +520,31 @@ fun LiquidScrollableTagBar(
     val pillLeftPx = remember { Animatable(0f) }
     val pillRightPx = remember { Animatable(0f) }
 
-    val activeBounds = bounds[selectedIndex]
     val pillColor = MaterialTheme.colorScheme.primary
     val chipSurface = MaterialTheme.colorScheme.surface
     val chipBorder = MaterialTheme.colorScheme.outline
     val selectedTextColor = MaterialTheme.colorScheme.onPrimary
     val unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val tagTextStyle = MaterialTheme.typography.labelLarge
 
     LaunchedEffect(items.size) {
         if (items.size != lastItemCount) {
             lastItemCount = items.size
-            bounds.keys.filter { it >= items.size }.toList().forEach { bounds.remove(it) }
+            val removed = bounds.keys.removeAll { it >= items.size }
+            if (removed) {
+                boundsVersion += 1
+            }
         }
     }
 
-    LaunchedEffect(selectedIndex, activeBounds, viewportWidthPx) {
-        val (left, width) = activeBounds ?: return@LaunchedEffect
+    LaunchedEffect(selectedIndex, boundsVersion, viewportWidthPx) {
+        val (left, width) = bounds[selectedIndex] ?: return@LaunchedEffect
         val right = left + width
         if (!hasInitializedPill) {
             pillLeftPx.snapTo(left)
             pillRightPx.snapTo(right)
             hasInitializedPill = true
-        } else {
+        } else if (abs(pillLeftPx.value - left) > 0.5f || abs(pillRightPx.value - right) > 0.5f) {
             val movingRight = left > pillLeftPx.value
             val leftSpec = if (movingRight) NuanceMotion.LiquidTrailSpring else NuanceMotion.LiquidLeadSpring
             val rightSpec = if (movingRight) NuanceMotion.LiquidLeadSpring else NuanceMotion.LiquidTrailSpring
@@ -537,6 +560,16 @@ fun LiquidScrollableTagBar(
                 value = targetScroll,
                 animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
             )
+        }
+    }
+
+    fun chipOverlap(index: Int): Float {
+        val chipBounds = bounds[index]
+        return if (hasInitializedPill && chipBounds != null && chipBounds.second > 0f) {
+            val (l, w) = chipBounds
+            ((minOf(pillRightPx.value, l + w) - maxOf(pillLeftPx.value, l)) / w).coerceIn(0f, 1f)
+        } else {
+            if (index == selectedIndex) 1f else 0f
         }
     }
 
@@ -567,39 +600,48 @@ fun LiquidScrollableTagBar(
         ) {
             items.forEachIndexed { index, (key, label) ->
                 val interactionSource = remember { MutableInteractionSource() }
-                val chipBounds = bounds[index]
-                val overlap = if (hasInitializedPill && chipBounds != null && chipBounds.second > 0f) {
-                    val (l, w) = chipBounds
-                    ((minOf(pillRightPx.value, l + w) - maxOf(pillLeftPx.value, l)) / w).coerceIn(0f, 1f)
-                } else {
-                    if (index == selectedIndex) 1f else 0f
-                }
-
-                val shape = RoundedCornerShape(999.dp)
-                val staticSelected = !hasInitializedPill && index == selectedIndex
-                val chipBg = if (staticSelected) {
-                    pillColor
-                } else {
-                    chipSurface.copy(alpha = (1f - overlap).coerceIn(0f, 1f))
-                }
-                val chipBorderAlpha = if (staticSelected) 0f else (1f - overlap).coerceIn(0f, 1f)
-                val textColor = lerp(unselectedTextColor, selectedTextColor, overlap)
 
                 Box(
                     modifier = Modifier
                         .onPlaced { coordinates ->
-                            bounds[index] = coordinates.positionInParent().x to coordinates.size.width.toFloat()
+                            val x = coordinates.positionInParent().x
+                            val w = coordinates.size.width.toFloat()
+                            val prev = bounds[index]
+                            if (prev == null || abs(prev.first - x) > 0.5f || abs(prev.second - w) > 0.5f) {
+                                bounds[index] = x to w
+                                boundsVersion += 1
+                            }
                         }
                         .pressScale(interactionSource = interactionSource, pressedScale = 0.95f)
-                        .clip(shape)
-                        .background(chipBg, shape)
-                        .then(
-                            if (chipBorderAlpha > 0.01f) {
-                                Modifier.border(1.dp, chipBorder.copy(alpha = chipBorderAlpha), shape)
+                        .clip(PillCapsuleShape)
+                        .drawBehind {
+                            val overlap = chipOverlap(index)
+                            val staticSelected = !hasInitializedPill && index == selectedIndex
+                            val bgColor = if (staticSelected) {
+                                pillColor
                             } else {
-                                Modifier
-                            },
-                        )
+                                chipSurface.copy(alpha = (1f - overlap).coerceIn(0f, 1f))
+                            }
+                            val borderAlpha = if (staticSelected) 0f else (1f - overlap).coerceIn(0f, 1f)
+                            val cornerRadius = CornerRadius(size.height / 2f, size.height / 2f)
+                            drawRoundRect(
+                                color = bgColor,
+                                cornerRadius = cornerRadius,
+                            )
+                            if (borderAlpha > 0.01f) {
+                                val strokePx = 1.dp.toPx()
+                                drawRoundRect(
+                                    color = chipBorder.copy(alpha = borderAlpha),
+                                    topLeft = Offset(strokePx / 2f, strokePx / 2f),
+                                    size = Size(
+                                        (size.width - strokePx).coerceAtLeast(0f),
+                                        (size.height - strokePx).coerceAtLeast(0f),
+                                    ),
+                                    cornerRadius = cornerRadius,
+                                    style = Stroke(width = strokePx),
+                                )
+                            }
+                        }
                         .semantics {
                             role = Role.Tab
                             selected = index == selectedIndex
@@ -615,10 +657,10 @@ fun LiquidScrollableTagBar(
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
+                    BasicText(
                         text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = textColor,
+                        style = tagTextStyle,
+                        color = { lerp(unselectedTextColor, selectedTextColor, chipOverlap(index)) },
                         maxLines = 1,
                         softWrap = false,
                     )

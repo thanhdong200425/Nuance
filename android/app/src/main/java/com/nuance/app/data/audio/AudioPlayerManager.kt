@@ -2,6 +2,7 @@ package com.nuance.app.data.audio
 
 import android.content.Context
 import android.media.MediaPlayer
+import androidx.compose.runtime.Immutable
 import com.nuance.app.data.model.Accent
 import com.nuance.app.data.remote.NuanceApiClient
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +13,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
 
+@Immutable
 data class AudioPlaybackState(
     val loadingKey: String? = null,
     val playingKey: String? = null,

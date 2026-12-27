@@ -61,6 +61,8 @@ import com.nuance.app.data.model.LookupCandidate
 import com.nuance.app.data.model.LookupMode
 import com.nuance.app.data.model.SituationSentence
 
+private val EditorialCardShape = RoundedCornerShape(20.dp)
+
 @Composable
 fun EditorialCard(
     modifier: Modifier = Modifier,
@@ -68,7 +70,7 @@ fun EditorialCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = EditorialCardShape
     val clickModifier = if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
         Modifier
@@ -410,13 +412,15 @@ fun IpaMetadataLine(
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
 ) {
-    val annotated = buildAnnotatedString {
-        pushStyle(SpanStyle(fontFamily = FontFamily.SansSerif))
-        append(ipa)
-        pop()
-        if (metadata.isNotBlank()) {
-            append(" · ")
-            append(metadata)
+    val annotated = remember(ipa, metadata) {
+        buildAnnotatedString {
+            pushStyle(SpanStyle(fontFamily = FontFamily.SansSerif))
+            append(ipa)
+            pop()
+            if (metadata.isNotBlank()) {
+                append(" · ")
+                append(metadata)
+            }
         }
     }
     Text(
@@ -556,22 +560,24 @@ fun SituationSentenceCard(
     val highlightBg = MaterialTheme.colorScheme.primaryContainer
     val highlightFg = MaterialTheme.colorScheme.primary
 
-    val annotated = buildAnnotatedString {
-        append(situation.sentenceEn)
-        situation.highlightedPhrases.forEach { phrase ->
-            val target = phrase.trim()
-            if (target.isEmpty()) return@forEach
-            val idx = situation.sentenceEn.indexOf(target, ignoreCase = true)
-            if (idx >= 0) {
-                addStyle(
-                    style = SpanStyle(
-                        color = highlightFg,
-                        background = highlightBg,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    start = idx,
-                    end = idx + target.length,
-                )
+    val annotated = remember(situation.sentenceEn, situation.highlightedPhrases, highlightBg, highlightFg) {
+        buildAnnotatedString {
+            append(situation.sentenceEn)
+            situation.highlightedPhrases.forEach { phrase ->
+                val target = phrase.trim()
+                if (target.isEmpty()) return@forEach
+                val idx = situation.sentenceEn.indexOf(target, ignoreCase = true)
+                if (idx >= 0) {
+                    addStyle(
+                        style = SpanStyle(
+                            color = highlightFg,
+                            background = highlightBg,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        start = idx,
+                        end = idx + target.length,
+                    )
+                }
             }
         }
     }

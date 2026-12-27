@@ -1,15 +1,22 @@
 package com.nuance.app
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -30,6 +37,7 @@ import com.nuance.app.ui.SettingsUiState
 import com.nuance.app.ui.components.LiquidScrollableTagBar
 import com.nuance.app.ui.components.LiquidSegmentedControl
 import com.nuance.app.ui.components.NuanceFloatingNavBar
+import com.nuance.app.ui.components.NuanceTabHost
 import com.nuance.app.ui.screens.ReviewScreen
 import com.nuance.app.ui.screens.SettingsScreen
 import com.nuance.app.ui.theme.NuanceTheme
@@ -303,5 +311,196 @@ class NuanceMotionTest {
         composeRule.onNodeWithText("Than ấm").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(ThemeMode.DARK, theme)
+    }
+
+    @Test
+    fun tabHostPreservesStateHidesInactiveSemanticsAndSkipsInactiveRecomposition() {
+        var selectedTab by mutableIntStateOf(0)
+        val tabCompositionCounts = IntArray(4)
+
+        composeRule.setContent {
+            val tabContent: @Composable (Int) -> Unit = remember {
+                { tab ->
+                    SideEffect {
+                        tabCompositionCounts[tab] += 1
+                    }
+                    var counter by remember { mutableIntStateOf(tab * 10) }
+                    Column {
+                        Text("Tab $tab counter=$counter")
+                        Button(onClick = { counter += 1 }) {
+                            Text("Inc $tab")
+                        }
+                    }
+                }
+            }
+            NuanceTheme(darkTheme = false) {
+                NuanceTabHost(
+                    selectedTab = selectedTab,
+                    tabCount = 4,
+                    prewarmInactiveTabs = true,
+                    content = tabContent,
+                )
+            }
+        }
+
+        // Initially only tab 0 is mounted; advance virtual clock so idle pre-warming mounts tabs 1..3.
+        composeRule.waitForIdle()
+        assertEquals(1, tabCompositionCounts[0])
+        repeat(4) {
+            composeRule.mainClock.advanceTimeBy(120L)
+            composeRule.waitForIdle()
+        }
+        assertEquals(1, tabCompositionCounts[0])
+        assertEquals(1, tabCompositionCounts[1])
+        assertEquals(1, tabCompositionCounts[2])
+        assertEquals(1, tabCompositionCounts[3])
+
+        // Only tab 0 semantics are exposed.
+        composeRule.onNodeWithText("Tab 0 counter=0").assertIsDisplayed()
+        composeRule.onNodeWithText("Tab 1 counter=10").assertDoesNotExist()
+        composeRule.onNodeWithText("Tab 2 counter=20").assertDoesNotExist()
+        composeRule.onNodeWithText("Tab 3 counter=30").assertDoesNotExist()
+
+        // Switch 0 -> 2 and mutate tab 2 state.
+        composeRule.runOnIdle { selectedTab = 2 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tab 2 counter=20").assertIsDisplayed()
+        composeRule.onNodeWithText("Inc 2").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tab 2 counter=21").assertIsDisplayed()
+
+        val countsBeforeSwitch = tabCompositionCounts.copyOf()
+
+        // Switch 2 -> 1 -> 2; tab 2 state must be preserved and untouched inactive tabs must not recompose.
+        composeRule.runOnIdle { selectedTab = 1 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tab 1 counter=10").assertIsDisplayed()
+        composeRule.onNodeWithText("Tab 2 counter=21").assertDoesNotExist()
+        assertEquals(countsBeforeSwitch[0], tabCompositionCounts[0])
+        assertEquals(countsBeforeSwitch[3], tabCompositionCounts[3])
+
+        composeRule.runOnIdle { selectedTab = 2 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tab 2 counter=21").assertIsDisplayed()
+        composeRule.onNodeWithText("Tab 1 counter=10").assertDoesNotExist()
+        assertEquals(countsBeforeSwitch[0], tabCompositionCounts[0])
+        assertEquals(countsBeforeSwitch[3], tabCompositionCounts[3])
+
+        // Rapid switching 2 -> 0 -> 1 -> 2 -> 3 -> 0 settles cleanly on tab 0.
+        composeRule.mainClock.autoAdvance = false
+        try {
+            listOf(0, 1, 2, 3, 0).forEach { tab ->
+                composeRule.runOnUiThread { selectedTab = tab }
+                composeRule.mainClock.advanceTimeBy(32L)
+            }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Tab 0 counter=0").assertIsDisplayed()
+        composeRule.onNodeWithText("Tab 1 counter=10").assertDoesNotExist()
+        composeRule.onNodeWithText("Tab 2 counter=21").assertDoesNotExist()
+        composeRule.onNodeWithText("Tab 3 counter=30").assertDoesNotExist()
+    }
+
+    @Test
+    fun navBarEdgeTapAndRapidSwitchCommitCleanly() {
+        var currentTab by mutableIntStateOf(0)
+        val selectedEvents = mutableListOf<Int>()
+
+        composeRule.setContent {
+            NuanceTheme(darkTheme = false) {
+                NuanceFloatingNavBar(
+                    selectedTab = currentTab,
+                    dueCount = 2,
+                    onSelectTab = {
+                        selectedEvents += it
+                        currentTab = it
+                    },
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .testTag("navBar"),
+                )
+            }
+        }
+
+        // Edge tap near top edge on tab 2.
+        composeRule.onNodeWithTag("navBar").performTouchInput {
+            click(Offset(width * 0.625f, 2f))
+        }
+        composeRule.waitForIdle()
+        assertEquals(2, currentTab)
+
+        // Edge tap near bottom edge on tab 0.
+        composeRule.onNodeWithTag("navBar").performTouchInput {
+            click(Offset(width * 0.125f, height - 2f))
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, currentTab)
+
+        selectedEvents.clear()
+
+        // Rapid mid-flight switches: 0 -> 3 then after 48ms -> 1.
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.onNodeWithTag("navBar").performTouchInput {
+                click(Offset(width * 0.875f, centerY))
+            }
+            composeRule.mainClock.advanceTimeBy(48L)
+            composeRule.onNodeWithTag("navBar").performTouchInput {
+                click(Offset(width * 0.375f, centerY))
+            }
+            composeRule.mainClock.advanceTimeBy(48L)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+        assertEquals(listOf(3, 1), selectedEvents)
+        assertEquals(1, currentTab)
+    }
+
+    @Test
+    fun navBarPillGlideDoesNotRecomposeHost() {
+        var currentTab by mutableIntStateOf(0)
+        var hostRecompositions = 0
+
+        composeRule.setContent {
+            NuanceTheme(darkTheme = false) {
+                SideEffect { hostRecompositions += 1 }
+                NuanceFloatingNavBar(
+                    selectedTab = currentTab,
+                    dueCount = 3,
+                    onSelectTab = { currentTab = it },
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .testTag("navBar"),
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnUiThread { currentTab = 2 }
+            // Allow the switch commit itself to recompose once before measuring the pill glide frames.
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.mainClock.advanceTimeByFrame()
+            val afterCommitHostRecompositions = hostRecompositions
+
+            repeat(20) {
+                composeRule.mainClock.advanceTimeBy(16L)
+            }
+
+            assertEquals(
+                "Expected zero host recompositions during pill glide animation",
+                afterCommitHostRecompositions,
+                hostRecompositions,
+            )
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+        assertEquals(2, currentTab)
     }
 }
