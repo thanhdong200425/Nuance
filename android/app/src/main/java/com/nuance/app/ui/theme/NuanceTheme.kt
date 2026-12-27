@@ -235,6 +235,31 @@ private fun ColorScheme.animateNuanceColors(): ColorScheme {
     val animErrorContainer by animateColorAsState(errorContainer, spec, label = "themeErrorContainer")
     val animOnErrorContainer by animateColorAsState(onErrorContainer, spec, label = "themeOnErrorContainer")
 
+    if (
+        animPrimary == primary &&
+        animOnPrimary == onPrimary &&
+        animPrimaryContainer == primaryContainer &&
+        animOnPrimaryContainer == onPrimaryContainer &&
+        animSecondary == secondary &&
+        animOnSecondary == onSecondary &&
+        animSecondaryContainer == secondaryContainer &&
+        animOnSecondaryContainer == onSecondaryContainer &&
+        animBackground == background &&
+        animOnBackground == onBackground &&
+        animSurface == surface &&
+        animOnSurface == onSurface &&
+        animSurfaceVariant == surfaceVariant &&
+        animOnSurfaceVariant == onSurfaceVariant &&
+        animOutline == outline &&
+        animOutlineVariant == outlineVariant &&
+        animError == error &&
+        animOnError == onError &&
+        animErrorContainer == errorContainer &&
+        animOnErrorContainer == onErrorContainer
+    ) {
+        return this
+    }
+
     return copy(
         primary = animPrimary,
         onPrimary = animOnPrimary,

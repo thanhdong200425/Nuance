@@ -1,6 +1,8 @@
 import type {
   LearnExerciseItem,
+  LearnExerciseOption,
   LearnExerciseType,
+  LearnSessionAiItem,
   LearnSessionCardInput,
 } from "../types";
 
@@ -10,6 +12,7 @@ export interface PlannedLearnCard {
 }
 
 const BLANK_MARKER = "______";
+const MAX_TTS_TEXT_LENGTH = 300;
 
 export function assignExerciseTypes(
   cards: LearnSessionCardInput[],
@@ -67,6 +70,10 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function normalizeApostrophes(value: string): string {
+  return value.replace(/[’‘]/g, "'");
+}
+
 function ensureBlankedSentence(
   sentenceEn: string,
   blankedSentenceEn: string,
@@ -81,13 +88,20 @@ function ensureBlankedSentence(
     return cleaned.replace(/_{3,}/g, BLANK_MARKER);
   }
 
-  for (const candidate of [expectedAnswer.trim(), fallbackTerm.trim()]) {
+  const normalizedSentence = normalizeApostrophes(sentenceEn);
+  for (const rawCandidate of [expectedAnswer.trim(), fallbackTerm.trim()]) {
+    const candidate = normalizeApostrophes(rawCandidate);
     if (!candidate) continue;
     const regex = new RegExp(`\\b${escapeRegExp(candidate)}\\b`, "i");
-    if (regex.test(sentenceEn)) {
-      return sentenceEn.replace(regex, BLANK_MARKER);
+    const match = regex.exec(normalizedSentence);
+    if (match && match.index !== undefined) {
+      return (
+        sentenceEn.slice(0, match.index) +
+        BLANK_MARKER +
+        sentenceEn.slice(match.index + match[0].length)
+      );
     }
-    const lowerIdx = sentenceEn.toLowerCase().indexOf(candidate.toLowerCase());
+    const lowerIdx = normalizedSentence.toLowerCase().indexOf(candidate.toLowerCase());
     if (lowerIdx !== -1) {
       return (
         sentenceEn.slice(0, lowerIdx) +
@@ -97,7 +111,7 @@ function ensureBlankedSentence(
     }
   }
 
-  return `${BLANK_MARKER} (${sentenceEn.trim()})`;
+  return BLANK_MARKER;
 }
 
 function normalizeAcceptedAnswers(
@@ -123,17 +137,17 @@ function normalizeAcceptedAnswers(
 
 export function sanitizeLearnItems(
   plannedCards: PlannedLearnCard[],
-  rawItems: LearnExerciseItem[],
+  rawItems: LearnSessionAiItem[],
 ): LearnExerciseItem[] {
-  const rawByCardId = new Map<string, LearnExerciseItem>();
+  const rawByCardId = new Map<string, LearnSessionAiItem>();
   for (const item of rawItems) {
     if (!rawByCardId.has(item.cardId)) {
       rawByCardId.set(item.cardId, item);
     }
   }
 
-  return plannedCards.map((planned, index) => {
-    const raw = rawByCardId.get(planned.card.cardId) ?? rawItems[index];
+  return plannedCards.map((planned) => {
+    const raw = rawByCardId.get(planned.card.cardId);
     if (!raw) {
       throw new Error(`AI response omitted learn item for cardId=${planned.card.cardId}`);
     }
@@ -149,32 +163,54 @@ export function sanitizeLearnItems(
     const acceptedAnswers = normalizeAcceptedAnswers(expectedAnswer, raw.acceptedAnswers ?? []);
 
     let exerciseType = planned.exerciseType;
-    let options = raw.options ?? null;
-    let correctOptionId = raw.correctOptionId ?? null;
+    let options: LearnExerciseOption[] | null = null;
+    let correctOptionId: string | null = null;
 
     if (exerciseType === "listen_choice") {
+      const trimmedOptions = Array.isArray(raw.options)
+        ? raw.options.map((opt) => ({
+            id: opt.id.trim(),
+            labelVi: opt.labelVi.trim(),
+            nuanceNoteVi: opt.nuanceNoteVi.trim(),
+          }))
+        : null;
+      const trimmedCorrectId = raw.correctOptionId?.trim() || null;
       const validOptions =
-        Array.isArray(options) &&
-        options.length === 4 &&
-        options.every((opt) => opt.id.trim().length > 0 && opt.labelVi.trim().length > 0) &&
-        new Set(options.map((opt) => opt.id)).size === 4;
+        trimmedOptions !== null &&
+        trimmedOptions.length === 4 &&
+        trimmedOptions.every((opt) => opt.id.length > 0 && opt.labelVi.length > 0) &&
+        new Set(trimmedOptions.map((opt) => opt.id)).size === 4;
       const validCorrect =
-        typeof correctOptionId === "string" &&
+        trimmedCorrectId !== null &&
         validOptions &&
-        options!.some((opt) => opt.id === correctOptionId);
+        trimmedOptions!.some((opt) => opt.id === trimmedCorrectId);
 
-      if (!validOptions || !validCorrect) {
+      if (validOptions && validCorrect) {
+        options = trimmedOptions;
+        correctOptionId = trimmedCorrectId;
+      } else {
         exerciseType = "guided_cloze";
         options = null;
         correctOptionId = null;
       }
-    } else {
-      options = null;
-      correctOptionId = null;
     }
 
-    const needsAudio = exerciseType === "listen_choice" || exerciseType === "listen_type";
-    const audioText = needsAudio ? (raw.audioText?.trim() || sentenceEn) : null;
+    let audioText: string | null = null;
+    if (exerciseType === "listen_choice" || exerciseType === "listen_type") {
+      const candidateAudio = raw.audioText?.trim() || sentenceEn;
+      if (candidateAudio.length > MAX_TTS_TEXT_LENGTH) {
+        if (exerciseType === "listen_choice") {
+          exerciseType = "guided_cloze";
+          options = null;
+          correctOptionId = null;
+        } else {
+          exerciseType = "typing_cloze";
+        }
+        audioText = null;
+      } else {
+        audioText = candidateAudio;
+      }
+    }
 
     return {
       cardId: planned.card.cardId,
@@ -186,7 +222,7 @@ export function sanitizeLearnItems(
       acceptedAnswers,
       contextPromptVi: raw.contextPromptVi.trim() || planned.card.cueVi || raw.sentenceVi.trim(),
       grammarHintVi: (raw.grammarHintVi ?? "").trim(),
-      explanationVi: raw.explanationVi.trim(),
+      explanationVi: raw.explanationVi.trim() || planned.card.nuanceVi,
       options,
       correctOptionId,
       audioText,

@@ -1,9 +1,11 @@
 package com.nuance.app.data.learn
 
+import androidx.compose.runtime.Immutable
 import com.nuance.app.data.fsrs.FsrsScheduler
 import com.nuance.app.data.local.CardWithFsrs
 import java.time.Instant
 
+@Immutable
 data class DailySelection(
     val dueCardsForToday: List<CardWithFsrs>,
     val nextBatch: List<CardWithFsrs>,

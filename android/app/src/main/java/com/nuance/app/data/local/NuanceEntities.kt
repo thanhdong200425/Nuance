@@ -1,5 +1,6 @@
 package com.nuance.app.data.local
 
+import androidx.compose.runtime.Immutable
 import androidx.room3.ColumnInfo
 import androidx.room3.Embedded
 import androidx.room3.Entity
@@ -15,6 +16,26 @@ import kotlinx.serialization.json.Json
 
 private val entityJson = Json { ignoreUnknownKeys = true }
 
+private const val MAX_TAG_CACHE_ENTRIES = 512
+private val parsedTagsCache = object : LinkedHashMap<String, List<String>>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean =
+        size > MAX_TAG_CACHE_ENTRIES
+}
+
+private fun decodeTagsCached(tagsJson: String): List<String> {
+    if (tagsJson.isBlank() || tagsJson == "[]") return emptyList()
+    synchronized(parsedTagsCache) {
+        parsedTagsCache[tagsJson]?.let { return it }
+    }
+    val decoded = runCatching { entityJson.decodeFromString<List<String>>(tagsJson) }
+        .getOrDefault(emptyList())
+    synchronized(parsedTagsCache) {
+        parsedTagsCache[tagsJson] = decoded
+    }
+    return decoded
+}
+
+@Immutable
 @Entity(
     tableName = "cards",
     indices = [Index(value = ["updated_at"])],
@@ -39,8 +60,7 @@ data class CardEntity(
     @ColumnInfo(name = "updated_at") val updatedAt: String,
     @ColumnInfo(name = "deleted_at") val deletedAt: String? = null,
 ) {
-    fun tagsList(): List<String> =
-        runCatching { entityJson.decodeFromString<List<String>>(tagsJson) }.getOrDefault(emptyList())
+    fun tagsList(): List<String> = decodeTagsCached(tagsJson)
 
     fun toRecord(): CardRecord = CardRecord(
         id = id,
@@ -87,6 +107,7 @@ data class CardEntity(
     }
 }
 
+@Immutable
 @Entity(
     tableName = "fsrs_states",
     foreignKeys = [
@@ -152,6 +173,7 @@ data class FsrsStateEntity(
     }
 }
 
+@Immutable
 @Entity(
     tableName = "review_logs",
     foreignKeys = [
@@ -205,6 +227,7 @@ data class ReviewLogEntity(
     }
 }
 
+@Immutable
 @Entity(
     tableName = "lookup_history",
     indices = [Index(value = ["created_at"])],
@@ -217,6 +240,7 @@ data class LookupHistoryEntity(
     @ColumnInfo(name = "created_at") val createdAt: String,
 )
 
+@Immutable
 data class CardWithFsrs(
     @Embedded val card: CardEntity,
     @Relation(

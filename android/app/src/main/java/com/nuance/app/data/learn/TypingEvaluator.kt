@@ -95,15 +95,16 @@ object TypingEvaluator {
         aiRecommendedRating: Int? = null,
     ): Int {
         if (exerciseType == LearnExerciseType.CONTEXTUAL_APPLY) {
-            val score = applyScore ?: 0.0
-            val byScore = when {
-                score >= 9.0 -> FsrsScheduler.RATING_EASY
-                score >= 8.0 -> FsrsScheduler.RATING_GOOD
-                score >= 5.0 -> FsrsScheduler.RATING_HARD
-                else -> FsrsScheduler.RATING_AGAIN
+            if (applyScore != null) {
+                return when {
+                    applyScore >= 9.0 -> FsrsScheduler.RATING_EASY
+                    applyScore >= 8.0 -> FsrsScheduler.RATING_GOOD
+                    applyScore >= 5.0 -> FsrsScheduler.RATING_HARD
+                    else -> FsrsScheduler.RATING_AGAIN
+                }
             }
             return aiRecommendedRating?.coerceIn(FsrsScheduler.RATING_AGAIN, FsrsScheduler.RATING_EASY)
-                ?: byScore
+                ?: FsrsScheduler.RATING_AGAIN
         }
 
         if (!isCorrect) return FsrsScheduler.RATING_AGAIN

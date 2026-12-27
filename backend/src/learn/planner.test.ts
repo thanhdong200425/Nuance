@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assignExerciseTypes, sanitizeLearnItems } from "./planner.ts";
-import { LearnSessionResponseSchema, type LearnSessionCardInput } from "../types.ts";
+import {
+  LearnSessionAiPayloadSchema,
+  LearnSessionResponseSchema,
+  type LearnSessionCardInput,
+} from "../types.ts";
 
 function makeCard(
   id: string,
@@ -128,4 +132,200 @@ test("LearnSessionResponseSchema accepts valid sanitized payload", () => {
   });
   assert.equal(parsed.items[0].correctOptionId, "b");
   assert.equal(parsed.items[0].audioText, "Could we push back the demo to Thursday?");
+});
+
+test("LearnSessionAiPayloadSchema accepts nulls and empty strings and sanitizeLearnItems cleans them", () => {
+  const planned = assignExerciseTypes([makeCard("c1", "passive", 0)], true);
+  const aiPayload = LearnSessionAiPayloadSchema.parse({
+    items: [
+      {
+        cardId: "c1",
+        exerciseType: "listen_choice",
+        sentenceEn: "We had to push back the design review.",
+        blankedSentenceEn: null,
+        sentenceVi: "Chúng tôi phải dời buổi review thiết kế.",
+        expectedAnswer: "push back",
+        acceptedAnswers: ["", "  ", "push back"],
+        contextPromptVi: null,
+        grammarHintVi: null,
+        explanationVi: null,
+        options: [
+          { id: "a", labelVi: "", nuanceNoteVi: null },
+          { id: "b", labelVi: "Dời lịch", nuanceNoteVi: "ok" },
+          { id: "c", labelVi: "Hủy bỏ", nuanceNoteVi: "sai" },
+          { id: "d", labelVi: "Đẩy nhanh", nuanceNoteVi: "sai" },
+        ],
+        correctOptionId: "b",
+        audioText: null,
+      },
+    ],
+  });
+
+  const sanitized = sanitizeLearnItems(planned, aiPayload.items);
+  assert.equal(sanitized[0].exerciseType, "guided_cloze");
+  assert.equal(sanitized[0].blankedSentenceEn, "We had to ______ the design review.");
+  assert.deepEqual(sanitized[0].acceptedAnswers, ["push back"]);
+  assert.equal(sanitized[0].grammarHintVi, "");
+  assert.equal(sanitized[0].explanationVi, planned[0].card.nuanceVi);
+  assert.equal(sanitized[0].options, null);
+  assert.equal(sanitized[0].correctOptionId, null);
+  assert.doesNotThrow(() =>
+    LearnSessionResponseSchema.parse({
+      sessionId: "sess-2",
+      accent: "us",
+      items: sanitized,
+      createdAt: new Date().toISOString(),
+    }),
+  );
+});
+
+test("sanitizeLearnItems throws when AI omits a cardId instead of shifting items", () => {
+  const planned = assignExerciseTypes(
+    [makeCard("c1", "passive", 0), makeCard("c2", "passive", 0)],
+    true,
+  );
+  assert.throws(
+    () =>
+      sanitizeLearnItems(planned, [
+        {
+          cardId: "c1",
+          exerciseType: "listen_choice",
+          sentenceEn: "Let's push back the sync.",
+          blankedSentenceEn: "Let's ______ the sync.",
+          sentenceVi: "Hãy dời buổi họp đồng bộ.",
+          expectedAnswer: "push back",
+          acceptedAnswers: ["push back"],
+          contextPromptVi: "Đề nghị dời họp",
+          grammarHintVi: "",
+          explanationVi: "Tự nhiên trong công việc.",
+          options: null,
+          correctOptionId: null,
+          audioText: null,
+        },
+      ]),
+    /omitted learn item for cardId=c2/,
+  );
+});
+
+test("sanitizeLearnItems never leaks sentenceEn when blank cannot be located and normalizes curly apostrophes", () => {
+  const card = makeCard("c1", "prompted", 0);
+  card.term = "can't make it";
+  const planned = assignExerciseTypes([card], false);
+
+  const normalized = sanitizeLearnItems(planned, [
+    {
+      cardId: "c1",
+      exerciseType: "typing_cloze",
+      sentenceEn: "Sorry, I can’t make it tonight.",
+      blankedSentenceEn: "",
+      sentenceVi: "Xin lỗi, tối nay tôi không tới được.",
+      expectedAnswer: "can't make it",
+      acceptedAnswers: [],
+      contextPromptVi: "Từ chối lịch hẹn tối nay",
+      grammarHintVi: "",
+      explanationVi: "Cách từ chối lịch sự.",
+      options: null,
+      correctOptionId: null,
+      audioText: null,
+    },
+  ]);
+  assert.equal(normalized[0].blankedSentenceEn, "Sorry, I ______ tonight.");
+
+  const missing = sanitizeLearnItems(planned, [
+    {
+      cardId: "c1",
+      exerciseType: "typing_cloze",
+      sentenceEn: "Sorry, I will miss dinner tonight.",
+      blankedSentenceEn: "Sorry, I will miss dinner tonight.",
+      sentenceVi: "Xin lỗi, tôi sẽ lỡ bữa tối nay.",
+      expectedAnswer: "unavailable phrase",
+      acceptedAnswers: [],
+      contextPromptVi: "Từ chối lịch hẹn",
+      grammarHintVi: "",
+      explanationVi: "Cách từ chối lịch sự.",
+      options: null,
+      correctOptionId: null,
+      audioText: null,
+    },
+  ]);
+  assert.equal(missing[0].blankedSentenceEn, "______");
+  assert.equal(missing[0].blankedSentenceEn.includes("dinner"), false);
+});
+
+test("sanitizeLearnItems downgrades listening exercises when audioText exceeds 300 chars", () => {
+  const longSentence = `We decided to push back the launch because ${"the review team needed extra validation cycles ".repeat(7).trim()}.`;
+  assert.ok(longSentence.length > 300);
+
+  const planned = assignExerciseTypes(
+    [makeCard("p1", "passive", 0), makeCard("pr0", "prompted", 0), makeCard("pr1", "prompted", 0)],
+    true,
+  );
+  // Confirm planned types: p1=listen_choice, pr0=typing_cloze, pr1=listen_type
+  assert.deepEqual(
+    planned.map((p) => p.exerciseType),
+    ["listen_choice", "typing_cloze", "listen_type"],
+  );
+
+  const validOptions = [
+    { id: "a", labelVi: "Dời lịch", nuanceNoteVi: "Đúng" },
+    { id: "b", labelVi: "Hủy bỏ", nuanceNoteVi: "Sai" },
+    { id: "c", labelVi: "Đẩy nhanh", nuanceNoteVi: "Sai" },
+    { id: "d", labelVi: "Giữ nguyên", nuanceNoteVi: "Sai" },
+  ];
+
+  const sanitized = sanitizeLearnItems(planned, [
+    {
+      cardId: "p1",
+      exerciseType: "listen_choice",
+      sentenceEn: longSentence,
+      blankedSentenceEn: longSentence.replace("push back", "______"),
+      sentenceVi: "Câu dài quá 300 ký tự.",
+      expectedAnswer: "push back",
+      acceptedAnswers: ["push back"],
+      contextPromptVi: "Dời lịch ra mắt",
+      grammarHintVi: "",
+      explanationVi: "Giải thích ngắn.",
+      options: validOptions,
+      correctOptionId: "a",
+      audioText: longSentence,
+    },
+    {
+      cardId: "pr0",
+      exerciseType: "typing_cloze",
+      sentenceEn: "Short sentence to push back.",
+      blankedSentenceEn: "Short sentence to ______.",
+      sentenceVi: "Câu ngắn.",
+      expectedAnswer: "push back",
+      acceptedAnswers: ["push back"],
+      contextPromptVi: "Dời lịch",
+      grammarHintVi: "",
+      explanationVi: "Giải thích ngắn.",
+      options: null,
+      correctOptionId: null,
+      audioText: null,
+    },
+    {
+      cardId: "pr1",
+      exerciseType: "listen_type",
+      sentenceEn: longSentence,
+      blankedSentenceEn: longSentence.replace("push back", "______"),
+      sentenceVi: "Câu dài quá 300 ký tự.",
+      expectedAnswer: "push back",
+      acceptedAnswers: ["push back"],
+      contextPromptVi: "Dời lịch ra mắt",
+      grammarHintVi: "",
+      explanationVi: "Giải thích ngắn.",
+      options: null,
+      correctOptionId: null,
+      audioText: longSentence,
+    },
+  ]);
+
+  assert.equal(sanitized[0].exerciseType, "guided_cloze");
+  assert.equal(sanitized[0].options, null);
+  assert.equal(sanitized[0].correctOptionId, null);
+  assert.equal(sanitized[0].audioText, null);
+
+  assert.equal(sanitized[2].exerciseType, "typing_cloze");
+  assert.equal(sanitized[2].audioText, null);
 });

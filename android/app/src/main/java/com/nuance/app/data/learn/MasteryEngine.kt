@@ -1,5 +1,6 @@
 package com.nuance.app.data.learn
 
+import androidx.compose.runtime.Immutable
 import com.nuance.app.data.fsrs.FsrsScheduler
 import com.nuance.app.data.model.LearnExerciseType
 import com.nuance.app.data.model.MasteryStage
@@ -10,6 +11,7 @@ enum class ReviewSource {
     MANUAL_APPLY,
 }
 
+@Immutable
 data class MasteryTransition(
     val previousStage: MasteryStage,
     val newStage: MasteryStage,

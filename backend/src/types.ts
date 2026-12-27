@@ -113,8 +113,30 @@ export const LearnExerciseItemSchema = z.object({
   audioUrl: z.string().nullable().optional(),
 });
 
+export const LearnSessionAiOptionSchema = z.object({
+  id: z.string().nullish().transform((v) => v ?? ""),
+  labelVi: z.string().nullish().transform((v) => v ?? ""),
+  nuanceNoteVi: z.string().nullish().transform((v) => v ?? ""),
+});
+
+export const LearnSessionAiItemSchema = z.object({
+  cardId: z.string().min(1),
+  exerciseType: LearnExerciseTypeSchema.optional(),
+  sentenceEn: z.string().trim().min(1),
+  blankedSentenceEn: z.string().nullish().transform((v) => v ?? ""),
+  sentenceVi: z.string().trim().min(1),
+  expectedAnswer: z.string().nullish().transform((v) => v ?? ""),
+  acceptedAnswers: z.array(z.string()).nullish().transform((v) => v ?? []),
+  contextPromptVi: z.string().nullish().transform((v) => v ?? ""),
+  grammarHintVi: z.string().nullish().transform((v) => v ?? ""),
+  explanationVi: z.string().nullish().transform((v) => v ?? ""),
+  options: z.array(LearnSessionAiOptionSchema).nullish(),
+  correctOptionId: z.string().nullish(),
+  audioText: z.string().nullish(),
+});
+
 export const LearnSessionAiPayloadSchema = z.object({
-  items: z.array(LearnExerciseItemSchema).min(1),
+  items: z.array(LearnSessionAiItemSchema).min(1),
 });
 
 export const LearnSessionResponseSchema = z.object({
@@ -193,6 +215,7 @@ export type LearnSessionCardInput = z.infer<typeof LearnSessionCardInputSchema>;
 export type LearnSessionRequest = z.infer<typeof LearnSessionRequestSchema>;
 export type LearnExerciseOption = z.infer<typeof LearnExerciseOptionSchema>;
 export type LearnExerciseItem = z.infer<typeof LearnExerciseItemSchema>;
+export type LearnSessionAiItem = z.infer<typeof LearnSessionAiItemSchema>;
 export type LearnSessionAiPayload = z.infer<typeof LearnSessionAiPayloadSchema>;
 export type LearnSessionResponse = z.infer<typeof LearnSessionResponseSchema>;
 export type CardRecord = z.infer<typeof CardRecordSchema>;

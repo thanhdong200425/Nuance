@@ -233,8 +233,12 @@ class LearnModeLiveE2ETest {
 
     @Test
     fun fullLearnModeLiveE2EJourney() {
+        val runLive = System.getenv("NUANCE_RUN_LIVE_E2E") == "true"
         val token = System.getenv("NUANCE_API_TOKEN")
-        Assume.assumeTrue("NUANCE_API_TOKEN is required for live E2E test", !token.isNullOrBlank())
+        Assume.assumeTrue(
+            "NUANCE_RUN_LIVE_E2E=true and NUANCE_API_TOKEN are required for live E2E test",
+            runLive && !token.isNullOrBlank(),
+        )
 
         val db = Room.inMemoryDatabaseBuilder<NuanceDatabase>(context)
             .setDriver(AndroidSQLiteDriver())
@@ -251,6 +255,7 @@ class LearnModeLiveE2ETest {
             settingsStore = settingsStore,
             tokenStore = tokenStore,
             audioPlayer = audioPlayer,
+            onSyncEnqueued = {},
         )
 
         val now = Instant.now()
@@ -382,7 +387,11 @@ class LearnModeLiveE2ETest {
         val scrollToBottomTrigger = mutableIntStateOf(0)
 
         composeRule.setContent {
-            val state by viewModel.uiState.collectAsState()
+            val selectedTab by viewModel.selectedTab.collectAsState()
+            val reviewState by viewModel.reviewState.collectAsState()
+            val vaultState by viewModel.vaultState.collectAsState()
+            val audioState by viewModel.audioState.collectAsState()
+            val preferredAccent by viewModel.preferredAccent.collectAsState()
             val reviewListState = rememberLazyListState()
             val vaultListState = rememberLazyListState()
             val trigger by scrollToBottomTrigger
@@ -399,15 +408,15 @@ class LearnModeLiveE2ETest {
             }
             NuanceTheme(darkTheme = false) {
                 NuanceTabScaffold(
-                    selectedTab = state.selectedTab,
-                    dueCount = state.review.dueCount,
+                    selectedTab = selectedTab,
+                    dueCount = reviewState.dueCount,
                     onSelectTab = viewModel::selectTab,
                 ) {
-                    when (state.selectedTab) {
+                    when (selectedTab) {
                         2 -> VaultScreen(
-                            state = state.vault,
-                            audioState = state.audio,
-                            preferredAccent = state.settings.settings.preferredAccent,
+                            state = vaultState,
+                            audioState = audioState,
+                            preferredAccent = preferredAccent,
                             onSearchChange = viewModel::updateVaultQuery,
                             onSelectTag = viewModel::selectVaultTag,
                             onOpenCard = viewModel::openVaultCard,
@@ -418,9 +427,9 @@ class LearnModeLiveE2ETest {
                         )
 
                         else -> ReviewScreen(
-                            state = state.review,
-                            audioState = state.audio,
-                            preferredAccent = state.settings.settings.preferredAccent,
+                            state = reviewState,
+                            audioState = audioState,
+                            preferredAccent = preferredAccent,
                             onModeChange = viewModel::setReviewMode,
                             onStartLearnSession = viewModel::startLearnSession,
                             onSelectListenOption = viewModel::selectListenOption,
@@ -431,6 +440,7 @@ class LearnModeLiveE2ETest {
                             onLearnApplySentenceChange = viewModel::updateLearnApplySentence,
                             onEvaluateLearnApply = viewModel::evaluateLearnApply,
                             onMuteAudioForSession = viewModel::muteAudioForLearnSession,
+                            onUnmuteAudioForSession = viewModel::unmuteAudioForLearnSession,
                             onToggleLearnOverride = viewModel::toggleLearnOverrideExpanded,
                             onOverrideLearnRating = viewModel::overrideLearnRating,
                             onAdvanceLearnCard = viewModel::advanceLearnCard,
@@ -450,11 +460,10 @@ class LearnModeLiveE2ETest {
 
         // Wait for real live POST /v1/learn/session response
         waitForCondition(timeoutMillis = 45_000, label = "learn session load") {
-            val s = viewModel.uiState.value
-            val learn = s.review.learn
+            val learn = viewModel.reviewState.value.learn
             learn.phase == LearnPhase.ACTIVE || learn.phase == LearnPhase.OFFLINE_FALLBACK
         }
-        val afterLoad = viewModel.uiState.value.review.learn
+        val afterLoad = viewModel.reviewState.value.learn
         println("E2E_AFTER_LOAD phase=${afterLoad.phase} queue=${afterLoad.queue.size} err=${afterLoad.errorMessage}")
         assertEquals(
             "Expected live Learn session ACTIVE, got ${afterLoad.phase}: ${afterLoad.errorMessage}",
@@ -473,7 +482,7 @@ class LearnModeLiveE2ETest {
         // Briefly wait for initial auto-play download to finish so the speaker icon renders cleanly
         runCatching {
             waitForCondition(timeoutMillis = 4_000, label = "card1 initial audio idle") {
-                viewModel.uiState.value.audio.loadingKey == null
+                viewModel.audioState.value.loadingKey == null
             }
         }
         composeRule.waitForIdle()
@@ -494,7 +503,7 @@ class LearnModeLiveE2ETest {
         val correctOpt = card1.item.options!!.first { it.id == card1.item.correctOptionId }
         composeRule.onNodeWithText(correctOpt.labelVi).performScrollTo().performClick()
         waitForCondition(timeoutMillis = 10_000, label = "card1 outcome") {
-            viewModel.uiState.value.review.learn.outcome != null
+            viewModel.reviewState.value.learn.outcome != null
         }
         settleAndScrollBottom(scrollToBottomTrigger)
         assertTrue(
@@ -506,21 +515,21 @@ class LearnModeLiveE2ETest {
             composeRule.onAllNodesWithText("CHỌN NHỊP ÔN FSRS").fetchSemanticsNodes().isEmpty(),
         )
         composeRule.onNodeWithText("Tự chấm:").assertExists()
-        assertEquals(1, viewModel.uiState.value.selectedTab)
+        assertEquals(1, viewModel.selectedTab.value)
         composeRule.onRoot().captureRoboImage("${outDir.path}/e2e_02_live_answered_override.png")
 
         // Advance to Card 2
         composeRule.onNodeWithText("Tiếp tục").performClick()
         settleFrames()
-        assertEquals(1, viewModel.uiState.value.selectedTab)
+        assertEquals(1, viewModel.selectedTab.value)
 
         // Card 2: come in handy (passive, streak 1) -> tap "Đang không bật loa" -> Screenshot 3
-        val card2 = viewModel.uiState.value.review.learn.currentEntry!!
+        val card2 = viewModel.reviewState.value.learn.currentEntry!!
         assertEquals("e2e-2", card2.card.card.id)
         assertEquals(LearnExerciseType.LISTEN_CHOICE, card2.effectiveType)
         composeRule.onNodeWithText("Đang không bật loa").performScrollTo().performClick()
         settleFrames()
-        val card2Muted = viewModel.uiState.value.review.learn.currentEntry!!
+        val card2Muted = viewModel.reviewState.value.learn.currentEntry!!
         assertEquals(LearnExerciseType.GUIDED_CLOZE, card2Muted.effectiveType)
         composeRule.onRoot().captureRoboImage("${outDir.path}/e2e_03_live_mute_guided_cloze.png")
 
@@ -528,10 +537,10 @@ class LearnModeLiveE2ETest {
         composeRule.onNode(hasSetTextAction()).performScrollTo().performTextInput(card2Muted.item.expectedAnswer)
         composeRule.onNodeWithText("Kiểm tra").performScrollTo().performClick()
         waitForCondition(timeoutMillis = 10_000, label = "card2 outcome") {
-            viewModel.uiState.value.review.learn.outcome != null
+            viewModel.reviewState.value.learn.outcome != null
         }
         settleAndScrollBottom(scrollToBottomTrigger)
-        val card2Outcome = viewModel.uiState.value.review.learn.outcome!!
+        val card2Outcome = viewModel.reviewState.value.learn.outcome!!
         assertTrue("Expected card2 to promote to PROMPTED", card2Outcome.transition?.promoted == true)
         assertEquals(MasteryStage.PROMPTED, card2Outcome.transition?.newStage)
         composeRule.onNodeWithText("Thăng bậc lên Gợi nhớ!").assertExists()
@@ -540,30 +549,30 @@ class LearnModeLiveE2ETest {
         // Advance to Card 3
         composeRule.onNodeWithText("Tiếp tục").performClick()
         settleFrames()
-        assertEquals(1, viewModel.uiState.value.selectedTab)
+        assertEquals(1, viewModel.selectedTab.value)
 
         // Card 3: push back (prompted, streak 0) -> tap "Bỏ qua" -> demote + re-queue -> Screenshot 5
-        val card3 = viewModel.uiState.value.review.learn.currentEntry!!
+        val card3 = viewModel.reviewState.value.learn.currentEntry!!
         assertEquals("e2e-3", card3.card.card.id)
         assertEquals(LearnExerciseType.TYPING_CLOZE, card3.effectiveType)
         composeRule.onNodeWithText("Bỏ qua").performScrollTo().performClick()
         waitForCondition(timeoutMillis = 10_000, label = "card3 outcome") {
-            viewModel.uiState.value.review.learn.outcome != null
+            viewModel.reviewState.value.learn.outcome != null
         }
         settleAndScrollBottom(scrollToBottomTrigger)
-        val card3Outcome = viewModel.uiState.value.review.learn.outcome!!
+        val card3Outcome = viewModel.reviewState.value.learn.outcome!!
         assertTrue("Expected card3 to demote to PASSIVE", card3Outcome.transition?.demoted == true)
         assertEquals(MasteryStage.PASSIVE, card3Outcome.transition?.newStage)
-        assertEquals(5, viewModel.uiState.value.review.learn.queue.size)
+        assertEquals(5, viewModel.reviewState.value.learn.queue.size)
         composeRule.onRoot().captureRoboImage("${outDir.path}/e2e_05_live_typing_wrong_requeue.png")
 
         // Advance to Card 4
         composeRule.onNodeWithText("Tiếp tục").performClick()
         settleFrames()
-        assertEquals(1, viewModel.uiState.value.selectedTab)
+        assertEquals(1, viewModel.selectedTab.value)
 
         // Card 4: double-booked (prompted, streak 1) -> contextual_apply -> live /v1/apply/evaluate -> Screenshot 6
-        val card4 = viewModel.uiState.value.review.learn.currentEntry!!
+        val card4 = viewModel.reviewState.value.learn.currentEntry!!
         assertEquals("e2e-4", card4.card.card.id)
         assertEquals(LearnExerciseType.CONTEXTUAL_APPLY, card4.effectiveType)
         println("E2E_CARD4 prompt='${card4.item.contextPromptVi}'")
@@ -572,13 +581,13 @@ class LearnModeLiveE2ETest {
             .performTextInput("I'm really sorry, I'm double-booked for that slot — would you mind if we moved it to tomorrow morning?")
         composeRule.onNodeWithText("Chấm câu với AI").performScrollTo().performClick()
         waitForCondition(timeoutMillis = 45_000, label = "card4 live apply evaluation") {
-            val l = viewModel.uiState.value.review.learn
+            val l = viewModel.reviewState.value.learn
             l.outcome != null || l.applyError != null
         }
         settleAndScrollBottom(scrollToBottomTrigger)
-        val card4Outcome = viewModel.uiState.value.review.learn.outcome
+        val card4Outcome = viewModel.reviewState.value.learn.outcome
         assertNotNull(
-            "Expected live Apply feedback, error=${viewModel.uiState.value.review.learn.applyError}",
+            "Expected live Apply feedback, error=${viewModel.reviewState.value.learn.applyError}",
             card4Outcome?.applyFeedback,
         )
         println(
@@ -591,8 +600,8 @@ class LearnModeLiveE2ETest {
         // Advance to re-queued retry Card 5 (push back -> GUIDED_CLOZE) -> Screenshot 7
         composeRule.onNodeWithText("Tiếp tục").performClick()
         settleFrames()
-        assertEquals(1, viewModel.uiState.value.selectedTab)
-        val retryCard = viewModel.uiState.value.review.learn.currentEntry!!
+        assertEquals(1, viewModel.selectedTab.value)
+        val retryCard = viewModel.reviewState.value.learn.currentEntry!!
         assertTrue("Expected retry flag on re-queued card", retryCard.isRetry)
         assertEquals("e2e-3", retryCard.card.card.id)
         assertEquals("passive", retryCard.card.fsrsState?.masteryStage)
@@ -605,15 +614,15 @@ class LearnModeLiveE2ETest {
         composeRule.onNode(hasSetTextAction()).performScrollTo().performTextInput(retryCard.item.expectedAnswer)
         composeRule.onNodeWithText("Kiểm tra").performScrollTo().performClick()
         waitForCondition(timeoutMillis = 10_000, label = "retry card outcome") {
-            viewModel.uiState.value.review.learn.outcome != null
+            viewModel.reviewState.value.learn.outcome != null
         }
         settleAndScrollBottom(scrollToBottomTrigger)
-        assertTrue(viewModel.uiState.value.review.learn.outcome!!.isRetry)
-        assertTrue(viewModel.uiState.value.review.learn.outcome!!.isCorrect)
+        assertTrue(viewModel.reviewState.value.learn.outcome!!.isRetry)
+        assertTrue(viewModel.reviewState.value.learn.outcome!!.isCorrect)
         composeRule.onNodeWithText("Tiếp tục").performClick()
         settleFrames()
-        assertEquals(1, viewModel.uiState.value.selectedTab)
-        assertEquals(LearnPhase.SUMMARY, viewModel.uiState.value.review.learn.phase)
+        assertEquals(1, viewModel.selectedTab.value)
+        assertEquals(LearnPhase.SUMMARY, viewModel.reviewState.value.learn.phase)
         composeRule.onRoot().captureRoboImage("${outDir.path}/e2e_08_live_summary.png")
 
         // Verify persisted Room 3 states directly
@@ -641,7 +650,7 @@ class LearnModeLiveE2ETest {
         }
         viewModel.selectTab(2)
         waitForCondition(timeoutMillis = 5_000, label = "vault tab visible") {
-            viewModel.uiState.value.selectedTab == 2 &&
+            viewModel.selectedTab.value == 2 &&
                 composeRule.onAllNodesWithText(promotedTermToOpen).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText(promotedTermToOpen).performScrollTo().performClick()
@@ -655,7 +664,7 @@ class LearnModeLiveE2ETest {
         }
 
         // Confirm reviewMode stays intact
-        assertEquals(ReviewTabMode.LEARN, viewModel.uiState.value.review.mode)
+        assertEquals(ReviewTabMode.LEARN, viewModel.reviewState.value.mode)
         db.close()
     }
 

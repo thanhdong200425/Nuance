@@ -1,5 +1,6 @@
 package com.nuance.app.data.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -31,6 +32,7 @@ enum class ThemeMode {
     DARK,
 }
 
+@Immutable
 @Serializable
 data class HealthResponse(
     val status: String,
@@ -47,6 +49,7 @@ data class LookupRequest(
     val preferredAccent: Accent = Accent.US,
 )
 
+@Immutable
 @Serializable
 enum class MasteryStage(val apiValue: String, val labelVi: String) {
     @SerialName("passive")
@@ -100,6 +103,7 @@ data class LookupCandidate(
     val suggestedTags: List<String> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class SituationSentence(
     val tone: String,
@@ -108,6 +112,7 @@ data class SituationSentence(
     val highlightedPhrases: List<String> = emptyList(),
 )
 
+@Immutable
 @Serializable
 data class LookupResponse(
     val id: String,
@@ -130,6 +135,7 @@ data class ApplyEvaluateRequest(
     val nuanceVi: String? = null,
 )
 
+@Immutable
 @Serializable
 data class ApplyEvaluateResponse(
     val score: Double,
@@ -162,6 +168,7 @@ data class LearnSessionRequest(
     val audioEnabled: Boolean = true,
 )
 
+@Immutable
 @Serializable
 data class LearnExerciseOption(
     val id: String,
@@ -169,6 +176,7 @@ data class LearnExerciseOption(
     val nuanceNoteVi: String = "",
 )
 
+@Immutable
 @Serializable
 data class LearnExerciseItem(
     val cardId: String,
@@ -188,6 +196,7 @@ data class LearnExerciseItem(
     val audioUrl: String? = null,
 )
 
+@Immutable
 @Serializable
 data class LearnSessionResponse(
     val sessionId: String,
@@ -202,6 +211,7 @@ data class TtsRequest(
     val accent: Accent = Accent.US,
 )
 
+@Immutable
 @Serializable
 data class TtsResponse(
     val audioKey: String,
@@ -210,6 +220,7 @@ data class TtsResponse(
     val contentType: String,
 )
 
+@Immutable
 @Serializable
 data class CardRecord(
     val id: String,
@@ -232,6 +243,7 @@ data class CardRecord(
     val deletedAt: String? = null,
 )
 
+@Immutable
 @Serializable
 data class FsrsStateRecord(
     val cardId: String,
@@ -249,6 +261,7 @@ data class FsrsStateRecord(
     val stageStreak: Int = 0,
 )
 
+@Immutable
 @Serializable
 data class ReviewLogRecord(
     val id: String,

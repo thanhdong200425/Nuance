@@ -1,7 +1,6 @@
 package com.nuance.app.ui.components
 
 import androidx.annotation.DrawableRes
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -11,7 +10,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -30,45 +28,63 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nuance.app.ui.theme.NuanceFonts
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -84,6 +100,46 @@ private val NuanceNavTabs = listOf(
     FloatingNavTab("Cài đặt", NuanceIcons.Settings),
 )
 
+private val NavBarLabelBaseStyle = TextStyle(
+    fontFamily = NuanceFonts.UiSans,
+    fontSize = 10.5.sp,
+    lineHeight = 12.sp,
+    letterSpacing = (-0.1).sp,
+)
+
+private val ActiveTabModifier = Modifier
+    .fillMaxSize()
+    .focusProperties { canFocus = true }
+
+private val InactiveTabModifier = Modifier
+    .fillMaxSize()
+    .focusProperties { canFocus = false }
+    .clearAndSetSemantics { }
+
+@Composable
+private fun NuanceTabSlot(
+    tab: Int,
+    isActive: Boolean,
+    content: @Composable (Int) -> Unit,
+) {
+    val slotModifier = remember(tab, isActive) {
+        Modifier
+            .layoutId(tab)
+            .then(if (isActive) ActiveTabModifier else InactiveTabModifier)
+    }
+    Box(modifier = slotModifier) {
+        NuanceTabContent(tab = tab, content = content)
+    }
+}
+
+@Composable
+private fun NuanceTabContent(
+    tab: Int,
+    content: @Composable (Int) -> Unit,
+) {
+    content(tab)
+}
+
 @Composable
 fun NuanceTabScaffold(
     selectedTab: Int,
@@ -95,6 +151,14 @@ fun NuanceTabScaffold(
     content: @Composable () -> Unit,
 ) {
     val bgColor = MaterialTheme.colorScheme.background
+    val scrimBrush = remember(bgColor) {
+        Brush.verticalGradient(
+            0.0f to Color.Transparent,
+            0.55f to bgColor.copy(alpha = 0.78f),
+            1.0f to bgColor.copy(alpha = 0.96f),
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -114,13 +178,7 @@ fun NuanceTabScaffold(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(108.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.55f to bgColor.copy(alpha = 0.78f),
-                        1.0f to bgColor.copy(alpha = 0.96f),
-                    ),
-                ),
+                .background(scrimBrush),
         )
 
         Box(
@@ -146,6 +204,127 @@ fun NuanceTabScaffold(
 }
 
 @Composable
+fun NuanceTabHost(
+    selectedTab: Int,
+    tabCount: Int,
+    modifier: Modifier = Modifier,
+    prewarmInactiveTabs: Boolean = true,
+    content: @Composable (tab: Int) -> Unit,
+) {
+    if (tabCount <= 0) return
+    val activeTab = selectedTab.coerceIn(0, tabCount - 1)
+    val focusManager = LocalFocusManager.current
+    val currentActiveTab by rememberUpdatedState(activeTab)
+
+    var mountedMask by remember { mutableIntStateOf(1 shl activeTab) }
+    val effectiveMountedMask = mountedMask or (1 shl activeTab)
+
+    var previousActiveTab by remember { mutableIntStateOf(activeTab) }
+    var animatingForTab by remember { mutableIntStateOf(activeTab) }
+    var exitingTab by remember { mutableStateOf<Int?>(null) }
+    var movingForward by remember { mutableStateOf(true) }
+    val transitionProgress = remember { Animatable(1f) }
+
+    LaunchedEffect(activeTab) {
+        mountedMask = mountedMask or (1 shl activeTab)
+        val prev = previousActiveTab
+        if (activeTab == prev) return@LaunchedEffect
+
+        focusManager.clearFocus(force = true)
+        movingForward = activeTab > prev
+        exitingTab = prev
+        previousActiveTab = activeTab
+        transitionProgress.snapTo(0f)
+        animatingForTab = activeTab
+        try {
+            transitionProgress.animateTo(1f, NuanceMotion.TabTransitionSpec)
+        } finally {
+            if (previousActiveTab == activeTab) {
+                exitingTab = null
+            }
+        }
+    }
+
+    if (prewarmInactiveTabs) {
+        LaunchedEffect(tabCount) {
+            withFrameNanos { }
+            withFrameNanos { }
+            for (tab in 0 until tabCount) {
+                val bit = 1 shl tab
+                if ((mountedMask and bit) != 0) continue
+                snapshotFlow { exitingTab == null && animatingForTab == currentActiveTab }
+                    .first { it }
+                delay(80L)
+                withFrameNanos { }
+                mountedMask = mountedMask or bit
+            }
+        }
+    }
+
+    Layout(
+        modifier = modifier.fillMaxSize(),
+        content = {
+            for (tab in 0 until tabCount) {
+                if ((effectiveMountedMask and (1 shl tab)) != 0) {
+                    key(tab) {
+                        NuanceTabSlot(
+                            tab = tab,
+                            isActive = tab == activeTab,
+                            content = content,
+                        )
+                    }
+                }
+            }
+        },
+    ) { measurables, constraints ->
+        val childConstraints = if (constraints.hasBoundedWidth && constraints.hasBoundedHeight) {
+            Constraints.fixed(constraints.maxWidth, constraints.maxHeight)
+        } else {
+            constraints
+        }
+
+        val placeablesByTab = HashMap<Int, Placeable>(measurables.size)
+        for (measurable in measurables) {
+            val tabId = measurable.layoutId as? Int ?: continue
+            placeablesByTab[tabId] = measurable.measure(childConstraints)
+        }
+
+        val width = if (constraints.hasBoundedWidth) {
+            constraints.maxWidth
+        } else {
+            placeablesByTab[activeTab]?.width ?: constraints.minWidth
+        }
+        val height = if (constraints.hasBoundedHeight) {
+            constraints.maxHeight
+        } else {
+            placeablesByTab[activeTab]?.height ?: constraints.minHeight
+        }
+
+        layout(width, height) {
+            val isTransitioning = animatingForTab != activeTab || exitingTab != null
+            val currentExit = if (animatingForTab != activeTab) previousActiveTab else exitingTab
+            val directionForward = if (animatingForTab != activeTab) activeTab > previousActiveTab else movingForward
+            val slidePx = width * 0.045f
+
+            if (!isTransitioning || currentExit == null || currentExit == activeTab) {
+                placeablesByTab[activeTab]?.placeRelative(0, 0)
+            } else {
+                placeablesByTab[currentExit]?.placeRelativeWithLayer(0, 0, zIndex = 0f) {
+                    val p = if (animatingForTab == activeTab) transitionProgress.value else 0f
+                    alpha = (1f - p).coerceIn(0f, 1f)
+                    translationX = (if (directionForward) -slidePx else slidePx) * p
+                }
+                placeablesByTab[activeTab]?.placeRelativeWithLayer(0, 0, zIndex = 1f) {
+                    val p = if (animatingForTab == activeTab) transitionProgress.value else 0f
+                    alpha = p.coerceIn(0f, 1f)
+                    translationX = (if (directionForward) slidePx else -slidePx) * (1f - p)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun NuanceFloatingNavBar(
     selectedTab: Int,
     dueCount: Int,
@@ -160,18 +339,29 @@ fun NuanceFloatingNavBar(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val barSolid = if (isDark) Color(0xFF282521) else Color(0xFFFEFCFA)
     val barColor = if (isDark) barSolid.copy(alpha = 0.95f) else barSolid.copy(alpha = 0.94f)
-    val borderBrush = if (isDark) {
+    val borderStroke = remember(isDark) {
+        val brush = if (isDark) {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.14f),
+                    Color.White.copy(alpha = 0.05f),
+                ),
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.95f),
+                    Color(0xFFDCD3C5).copy(alpha = 0.75f),
+                ),
+            )
+        }
+        BorderStroke(1.dp, brush)
+    }
+    val sheenBrush = remember {
         Brush.verticalGradient(
             listOf(
-                Color.White.copy(alpha = 0.14f),
-                Color.White.copy(alpha = 0.05f),
-            ),
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.95f),
-                Color(0xFFDCD3C5).copy(alpha = 0.75f),
+                Color.White,
+                Color.Transparent,
             ),
         )
     }
@@ -191,9 +381,8 @@ fun NuanceFloatingNavBar(
 
     var isDragging by remember { mutableStateOf(false) }
     var pressedTabIndex by remember { mutableStateOf<Int?>(null) }
-    var pendingTabIndex by remember { mutableStateOf<Int?>(null) }
-    var trackWidthPx by remember { mutableFloatStateOf(0f) }
-    var trackHeightPx by remember { mutableFloatStateOf(0f) }
+    var targetTab by remember { mutableIntStateOf(safeSelectedTab) }
+    var hoveredTabIndex by remember { mutableIntStateOf(safeSelectedTab) }
 
     val currentSelectedTab by rememberUpdatedState(safeSelectedTab)
     val currentOnSelectTab by rememberUpdatedState(onSelectTab)
@@ -201,16 +390,17 @@ fun NuanceFloatingNavBar(
     val currentTouchSlop by rememberUpdatedState(viewConfig.touchSlop)
 
     LaunchedEffect(safeSelectedTab) {
-        if (pendingTabIndex == safeSelectedTab) {
-            pendingTabIndex = null
-        }
+        targetTab = safeSelectedTab
     }
 
-    LaunchedEffect(safeSelectedTab, isDragging, pendingTabIndex) {
+    LaunchedEffect(targetTab, isDragging) {
         if (isDragging) return@LaunchedEffect
-        val targetTab = (pendingTabIndex ?: safeSelectedTab).coerceIn(0, NuanceNavTabs.lastIndex)
-        val targetLeft = targetTab.toFloat()
+        val clampedTarget = targetTab.coerceIn(0, NuanceNavTabs.lastIndex)
+        val targetLeft = clampedTarget.toFloat()
         val targetRight = targetLeft + 1f
+        if (abs(pillLeft.value - targetLeft) < 0.0005f && abs(pillRight.value - targetRight) < 0.0005f) {
+            return@LaunchedEffect
+        }
         val movingRight = targetLeft > pillLeft.value
         val leftSpec = if (movingRight) NuanceMotion.LiquidTrailSpring else NuanceMotion.LiquidLeadSpring
         val rightSpec = if (movingRight) NuanceMotion.LiquidLeadSpring else NuanceMotion.LiquidTrailSpring
@@ -218,7 +408,7 @@ fun NuanceFloatingNavBar(
         launch { pillRight.animateTo(targetRight, rightSpec) }
     }
 
-    val dragScale by animateFloatAsState(
+    val dragScaleState = animateFloatAsState(
         targetValue = when {
             isDragging -> 1.045f
             pressedTabIndex != null -> 0.985f
@@ -227,7 +417,12 @@ fun NuanceFloatingNavBar(
         animationSpec = NuanceMotion.DragLiftSpring,
         label = "navPillDragScale",
     )
-    val dragSheenAlpha = ((dragScale - 1f) / 0.045f).coerceIn(0f, 1f) * 0.10f
+
+    fun overlapFor(index: Int): Float =
+        (minOf(pillRight.value, index + 1f) - maxOf(pillLeft.value, index.toFloat()))
+            .coerceIn(0f, 1f)
+
+    val visualActiveTab = if (isDragging) hoveredTabIndex else targetTab
 
     Surface(
         modifier = modifier
@@ -241,29 +436,31 @@ fun NuanceFloatingNavBar(
             ),
         shape = CircleShape,
         color = barColor,
-        border = BorderStroke(1.dp, borderBrush),
+        border = borderStroke,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 5.dp, vertical = 5.dp)
-                .onSizeChanged {
-                    trackWidthPx = it.width.toFloat()
-                    trackHeightPx = it.height.toFloat()
-                }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (trackWidthPx <= 0f) return@awaitEachGesture
+                        if (size.width <= 0) return@awaitEachGesture
+                        val padPx = 5.dp.toPx()
+                        val innerWidth = (size.width - 2f * padPx).coerceAtLeast(1f)
+                        val verticalSlopPx = 28.dp.toPx()
                         val tabCount = NuanceNavTabs.size
-                        val slotWidth = trackWidthPx / tabCount
+                        val slotWidth = innerWidth / tabCount
                         val startPos = down.position
-                        var prevX = down.position.x
-                        var hoveredIndex = (down.position.x / slotWidth).toInt().coerceIn(0, tabCount - 1)
+                        var prevX = down.position.x - padPx
+                        var hoveredIndex = ((down.position.x - padPx) / slotWidth)
+                            .toInt()
+                            .coerceIn(0, tabCount - 1)
                         var localDragging = false
                         var committedTab: Int? = null
+                        var dragSnapJob: Job? = null
+                        hoveredTabIndex = hoveredIndex
                         pressedTabIndex = hoveredIndex
 
                         try {
@@ -274,18 +471,18 @@ fun NuanceFloatingNavBar(
                                     if (localDragging) {
                                         change.consume()
                                         committedTab = hoveredIndex
+                                        targetTab = hoveredIndex
                                         if (hoveredIndex != currentSelectedTab) {
-                                            pendingTabIndex = hoveredIndex
                                             haptics.selectionCommit()
                                             currentOnSelectTab(hoveredIndex)
                                         }
-                                    } else if (change.position.y in -24f..(trackHeightPx + 24f)) {
-                                        val tappedIndex = (change.position.x / slotWidth)
+                                    } else if (change.position.y in -verticalSlopPx..(size.height + verticalSlopPx)) {
+                                        val tappedIndex = ((change.position.x - padPx) / slotWidth)
                                             .toInt()
                                             .coerceIn(0, tabCount - 1)
                                         committedTab = tappedIndex
                                         if (tappedIndex != currentSelectedTab) {
-                                            pendingTabIndex = tappedIndex
+                                            targetTab = tappedIndex
                                             haptics.selectionCommit()
                                             currentOnSelectTab(tappedIndex)
                                         } else {
@@ -308,49 +505,49 @@ fun NuanceFloatingNavBar(
 
                                 if (localDragging) {
                                     change.consume()
-                                    val centerSlot = (change.position.x / slotWidth)
+                                    val localX = change.position.x - padPx
+                                    val centerSlot = (localX / slotWidth)
                                         .coerceIn(0.5f, tabCount - 0.5f)
-                                    val stretch = ((change.position.x - prevX) / slotWidth * 0.25f)
+                                    val stretch = ((localX - prevX) / slotWidth * 0.25f)
                                         .coerceIn(-0.08f, 0.08f)
-                                    prevX = change.position.x
+                                    prevX = localX
                                     val dragL = (centerSlot - 0.5f + minOf(0f, stretch))
                                         .coerceIn(0f, (tabCount - 1).toFloat())
                                     val dragR = (centerSlot + 0.5f + maxOf(0f, stretch))
                                         .coerceIn(1f, tabCount.toFloat())
-                                    scope.launch {
+                                    dragSnapJob?.cancel()
+                                    dragSnapJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                                         pillLeft.snapTo(dragL)
                                         pillRight.snapTo(dragR)
                                     }
                                     val newHover = centerSlot.toInt().coerceIn(0, tabCount - 1)
                                     if (newHover != hoveredIndex) {
                                         hoveredIndex = newHover
+                                        hoveredTabIndex = newHover
                                         pressedTabIndex = newHover
                                         haptics.boundaryTick()
                                     }
                                 }
                             }
                         } finally {
+                            dragSnapJob?.cancel()
+                            if (localDragging) {
+                                targetTab = (committedTab ?: currentSelectedTab).coerceIn(0, tabCount - 1)
+                            }
                             isDragging = false
                             pressedTabIndex = null
-                            if (localDragging) {
-                                val settleTab = (committedTab ?: currentSelectedTab).coerceIn(0, tabCount - 1)
-                                val targetL = settleTab.toFloat()
-                                val targetR = targetL + 1f
-                                val movingRight = targetL > pillLeft.value
-                                val lSpec = if (movingRight) NuanceMotion.LiquidTrailSpring else NuanceMotion.LiquidLeadSpring
-                                val rSpec = if (movingRight) NuanceMotion.LiquidLeadSpring else NuanceMotion.LiquidTrailSpring
-                                scope.launch { pillLeft.animateTo(targetL, lSpec) }
-                                scope.launch { pillRight.animateTo(targetR, rSpec) }
-                            }
                         }
                     }
                 }
+                .padding(horizontal = 5.dp, vertical = 5.dp)
                 .drawBehind {
                     val slotWidth = size.width / NuanceNavTabs.size
                     val leftPx = pillLeft.value * slotWidth
                     val rightPx = pillRight.value * slotWidth
                     val pillW = (rightPx - leftPx).coerceAtLeast(0f)
                     if (pillW > 0f) {
+                        val dragScale = dragScaleState.value
+                        val dragSheenAlpha = ((dragScale - 1f) / 0.045f).coerceIn(0f, 1f) * 0.10f
                         val centerX = (leftPx + rightPx) / 2f
                         val radius = CornerRadius(size.height / 2f, size.height / 2f)
                         val strokePx = 0.75.dp.toPx()
@@ -367,15 +564,11 @@ fun NuanceFloatingNavBar(
                             )
                             if (dragSheenAlpha > 0.001f) {
                                 drawRoundRect(
-                                    brush = Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = dragSheenAlpha),
-                                            Color.Transparent,
-                                        ),
-                                    ),
+                                    brush = sheenBrush,
                                     topLeft = Offset(leftPx, 0f),
                                     size = Size(pillW, size.height),
                                     cornerRadius = radius,
+                                    alpha = dragSheenAlpha,
                                 )
                             }
                             drawRoundRect(
@@ -399,22 +592,27 @@ fun NuanceFloatingNavBar(
                 NuanceNavTabs.forEachIndexed { index, tab ->
                     val badgeCount = if (index == 1) dueCount else 0
                     var displayedBadgeCount by remember { mutableIntStateOf(badgeCount) }
-                    if (badgeCount > 0) {
-                        displayedBadgeCount = badgeCount
+                    if (index == 1) {
+                        SideEffect {
+                            if (badgeCount > 0 && displayedBadgeCount != badgeCount) {
+                                displayedBadgeCount = badgeCount
+                            }
+                        }
                     }
 
-                    val overlap = (minOf(pillRight.value, index + 1f) - maxOf(pillLeft.value, index.toFloat()))
-                        .coerceIn(0f, 1f)
-                    val contentColor = lerp(mutedColor, primaryColor, overlap)
-                    val cutoutColor = lerp(barSolid, primaryContainer, overlap)
-
-                    val activeIconScale = 1f + 0.06f * overlap
-                    val pressDip = if (!isDragging && pressedTabIndex == index) 0.94f else 1f
-                    val itemScale by animateFloatAsState(
-                        targetValue = activeIconScale * pressDip,
+                    val pressDipState = animateFloatAsState(
+                        targetValue = if (!isDragging && pressedTabIndex == index) 0.94f else 1f,
                         animationSpec = NuanceMotion.PressScaleSpring,
-                        label = "tabItemScale",
+                        label = "tabPressDip",
                     )
+
+                    val isVisualActive = index == visualActiveTab
+                    val labelStyle = remember(isVisualActive) {
+                        NavBarLabelBaseStyle.copy(
+                            fontWeight = if (isVisualActive) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    }
+                    val iconPainter = painterResource(id = tab.iconRes)
 
                     Box(
                         modifier = Modifier
@@ -425,7 +623,7 @@ fun NuanceFloatingNavBar(
                                 selected = index == safeSelectedTab
                                 onClick {
                                     if (index != safeSelectedTab) {
-                                        pendingTabIndex = index
+                                        targetTab = index
                                         haptics.selectionCommit()
                                         onSelectTab(index)
                                     } else {
@@ -443,16 +641,25 @@ fun NuanceFloatingNavBar(
                         ) {
                             Box(
                                 modifier = Modifier.graphicsLayer {
-                                    scaleX = itemScale
-                                    scaleY = itemScale
+                                    val s = (1f + 0.06f * overlapFor(index)) * pressDipState.value
+                                    scaleX = s
+                                    scaleY = s
                                 },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                NuanceIcon(
-                                    iconRes = tab.iconRes,
-                                    contentDescription = tab.label,
-                                    modifier = Modifier.size(19.dp),
-                                    tint = contentColor,
+                                Box(
+                                    modifier = Modifier
+                                        .size(19.dp)
+                                        .semantics { contentDescription = tab.label }
+                                        .drawBehind {
+                                            val tint = lerp(mutedColor, primaryColor, overlapFor(index))
+                                            with(iconPainter) {
+                                                draw(
+                                                    size = size,
+                                                    colorFilter = ColorFilter.tint(tint),
+                                                )
+                                            }
+                                        },
                                 )
                                 if (index == 1) {
                                     androidx.compose.animation.AnimatedVisibility(
@@ -472,8 +679,24 @@ fun NuanceFloatingNavBar(
                                         Box(
                                             modifier = Modifier
                                                 .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
-                                                .background(primaryColor, CircleShape)
-                                                .border(1.5.dp, cutoutColor, CircleShape)
+                                                .drawBehind {
+                                                    val cutoutColor = lerp(barSolid, primaryContainer, overlapFor(1))
+                                                    val strokePx = 1.5.dp.toPx()
+                                                    val radius = size.minDimension / 2f
+                                                    drawRoundRect(
+                                                        color = cutoutColor,
+                                                        cornerRadius = CornerRadius(radius, radius),
+                                                    )
+                                                    val innerW = (size.width - strokePx * 2f).coerceAtLeast(0f)
+                                                    val innerH = (size.height - strokePx * 2f).coerceAtLeast(0f)
+                                                    val innerR = (radius - strokePx).coerceAtLeast(0f)
+                                                    drawRoundRect(
+                                                        color = primaryColor,
+                                                        topLeft = Offset(strokePx, strokePx),
+                                                        size = Size(innerW, innerH),
+                                                        cornerRadius = CornerRadius(innerR, innerR),
+                                                    )
+                                                }
                                                 .padding(horizontal = 3.dp),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -492,14 +715,10 @@ fun NuanceFloatingNavBar(
                                 }
                             }
                             Spacer(modifier = Modifier.height(2.dp))
-                            Text(
+                            BasicText(
                                 text = tab.label,
-                                fontFamily = NuanceFonts.UiSans,
-                                fontSize = 10.5.sp,
-                                lineHeight = 12.sp,
-                                letterSpacing = (-0.1).sp,
-                                fontWeight = if (overlap > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
-                                color = contentColor,
+                                style = labelStyle,
+                                color = { lerp(mutedColor, primaryColor, overlapFor(index)) },
                                 maxLines = 1,
                                 softWrap = false,
                             )

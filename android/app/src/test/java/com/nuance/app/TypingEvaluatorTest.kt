@@ -90,6 +90,33 @@ class TypingEvaluatorTest {
             FsrsScheduler.RATING_EASY,
             TypingEvaluator.autoGrade(LearnExerciseType.CONTEXTUAL_APPLY, isCorrect = true, applyScore = 9.2),
         )
+        assertEquals(
+            FsrsScheduler.RATING_GOOD,
+            TypingEvaluator.autoGrade(
+                LearnExerciseType.CONTEXTUAL_APPLY,
+                isCorrect = true,
+                applyScore = 8.4,
+                aiRecommendedRating = FsrsScheduler.RATING_HARD,
+            ),
+        )
+        assertEquals(
+            FsrsScheduler.RATING_AGAIN,
+            TypingEvaluator.autoGrade(
+                LearnExerciseType.CONTEXTUAL_APPLY,
+                isCorrect = false,
+                applyScore = 4.5,
+                aiRecommendedRating = FsrsScheduler.RATING_GOOD,
+            ),
+        )
+        assertEquals(
+            FsrsScheduler.RATING_HARD,
+            TypingEvaluator.autoGrade(
+                LearnExerciseType.CONTEXTUAL_APPLY,
+                isCorrect = true,
+                applyScore = null,
+                aiRecommendedRating = FsrsScheduler.RATING_HARD,
+            ),
+        )
     }
 
     @Test

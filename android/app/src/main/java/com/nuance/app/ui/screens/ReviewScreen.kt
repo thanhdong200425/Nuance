@@ -128,6 +128,7 @@ fun ReviewScreen(
     onGoToLookup: () -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    onUnmuteAudioForSession: () -> Unit = {},
 ) {
     val haptics = rememberNuanceHaptics()
     var menuExpanded by remember { mutableStateOf(false) }
@@ -309,6 +310,7 @@ fun ReviewScreen(
                     onApplySentenceChange = onLearnApplySentenceChange,
                     onEvaluateApply = onEvaluateLearnApply,
                     onMuteAudio = onMuteAudioForSession,
+                    onUnmuteAudio = onUnmuteAudioForSession,
                     onToggleOverride = onToggleLearnOverride,
                     onOverrideRating = onOverrideLearnRating,
                     onAdvance = onAdvanceLearnCard,
@@ -414,6 +416,7 @@ private fun LearnModeSection(
     onApplySentenceChange: (String) -> Unit,
     onEvaluateApply: () -> Unit,
     onMuteAudio: () -> Unit,
+    onUnmuteAudio: () -> Unit,
     onToggleOverride: () -> Unit,
     onOverrideRating: (Int) -> Unit,
     onAdvance: () -> Unit,
@@ -570,6 +573,7 @@ private fun LearnModeSection(
                         onApplySentenceChange = onApplySentenceChange,
                         onEvaluateApply = onEvaluateApply,
                         onMuteAudio = onMuteAudio,
+                        onUnmuteAudio = onUnmuteAudio,
                         onToggleOverride = onToggleOverride,
                         onOverrideRating = onOverrideRating,
                         onAdvance = onAdvance,
@@ -601,6 +605,7 @@ private fun LearnExerciseCard(
     onApplySentenceChange: (String) -> Unit,
     onEvaluateApply: () -> Unit,
     onMuteAudio: () -> Unit,
+    onUnmuteAudio: () -> Unit,
     onToggleOverride: () -> Unit,
     onOverrideRating: (Int) -> Unit,
     onAdvance: () -> Unit,
@@ -625,18 +630,50 @@ private fun LearnExerciseCard(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (entry.isRetry) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Text(
-                        text = "Làm lại",
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (learn.audioMutedForSession) {
+                    Surface(
+                        onClick = onUnmuteAudio,
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            NuanceIcon(
+                                iconRes = NuanceIcons.Volume,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                text = "Bật lại loa",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+                if (entry.isRetry) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = "Làm lại",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
@@ -1077,12 +1114,12 @@ private fun TypingExerciseBody(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.background,
                     unfocusedContainerColor = MaterialTheme.colorScheme.background,
-                    focusedBorderColor = if (grammarRetryPrompt != null) {
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = if (grammarRetryPrompt != null) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.primary
+                        MaterialTheme.colorScheme.outline
                     },
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                 ),
             )
 
@@ -1470,7 +1507,10 @@ private fun LearnSummaryCard(
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 ) {
-                    Text("Học tiếp 5 thẻ nữa", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Học tiếp ${learn.nextBatchCount.coerceAtLeast(1)} thẻ nữa",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
             } else {
                 Button(

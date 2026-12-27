@@ -264,9 +264,12 @@ syncRoute.post("/", async (c) => {
   for (const log of newReviewLogs) {
     statements.push(
       c.env.DB.prepare(
-        `INSERT OR IGNORE INTO review_logs (
+        `INSERT INTO review_logs (
           id, card_id, mode, exercise_type, rating, user_sentence, ai_feedback_json, reviewed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          rating = excluded.rating,
+          exercise_type = COALESCE(excluded.exercise_type, review_logs.exercise_type)`,
       ).bind(
         log.id,
         log.cardId,

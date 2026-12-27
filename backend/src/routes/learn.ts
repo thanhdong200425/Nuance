@@ -3,7 +3,7 @@ import type { Env } from "../env";
 import { createAIProvider } from "../ai/provider";
 import { assignExerciseTypes, sanitizeLearnItems } from "../learn/planner";
 import { synthesizeOrGetCachedTts } from "../tts/provider";
-import { LearnSessionRequestSchema, type LearnSessionResponse } from "../types";
+import { LearnSessionRequestSchema, LearnSessionResponseSchema } from "../types";
 
 export const learnRoute = new Hono<{ Bindings: Env }>();
 
@@ -59,12 +59,12 @@ learnRoute.post("/session", async (c) => {
     });
   }
 
-  const response: LearnSessionResponse = {
+  const response = LearnSessionResponseSchema.parse({
     sessionId: crypto.randomUUID(),
     accent: preferredAccent,
     items,
     createdAt: new Date().toISOString(),
-  };
+  });
 
   return c.json(response);
 });
