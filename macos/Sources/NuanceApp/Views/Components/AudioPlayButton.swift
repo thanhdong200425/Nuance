@@ -6,17 +6,18 @@ struct AudioPlayButton: View {
     let text: String
     var cardId: String?
     var tint: Color = WarmEditorialTheme.ink
+    var accentOverride: NuanceAccent? = nil
 
     @Environment(AppSession.self) private var session
 
     var body: some View {
-        let preferred = session.settings.preferredAccent
+        let targetAccent = accentOverride ?? session.settings.preferredAccent
         let keys = NuanceAccent.allCases.map { AudioPlaybackStatus.key(text: text, accent: $0) }
         let isLoading = session.audioStatus.loadingKey.map(keys.contains) ?? false
         let isPlaying = session.audioStatus.playingKey.map(keys.contains) ?? false
         let isFailed = session.audioStatus.failedKey.map(keys.contains) ?? false
 
-        Button { play(preferred) } label: {
+        Button { play(targetAccent) } label: {
             Group {
                 if isLoading {
                     ProgressView().controlSize(.small)

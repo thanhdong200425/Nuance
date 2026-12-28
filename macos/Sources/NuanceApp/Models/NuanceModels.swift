@@ -210,8 +210,8 @@ final class FsrsStateEntity {
             state: state,
             lastReviewAt: lastReviewAt,
             updatedAt: updatedAt,
-            masteryStage: masteryStage,
-            stageStreak: stageStreak
+            masteryStage: stage.rawValue,
+            stageStreak: max(0, stageStreak)
         )
     }
 
@@ -226,8 +226,8 @@ final class FsrsStateEntity {
         state = record.state
         lastReviewAt = record.lastReviewAt
         updatedAt = record.updatedAt
-        masteryStage = record.masteryStage
-        stageStreak = record.stageStreak
+        masteryStage = MasteryStage.from(raw: record.masteryStage).rawValue
+        stageStreak = max(0, record.stageStreak)
         needsSync = false
     }
 }
@@ -284,9 +284,11 @@ final class ReviewLogEntity {
 final class SyncStateEntity {
     @Attribute(.unique) var id: String
     var lastSyncAt: Date?
+    var masteryBackfilled: Bool = false
 
-    init(id: String = "default", lastSyncAt: Date? = nil) {
+    init(id: String = "default", lastSyncAt: Date? = nil, masteryBackfilled: Bool = false) {
         self.id = id
         self.lastSyncAt = lastSyncAt
+        self.masteryBackfilled = masteryBackfilled
     }
 }

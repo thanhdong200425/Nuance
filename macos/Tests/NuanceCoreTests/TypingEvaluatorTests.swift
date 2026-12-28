@@ -19,6 +19,14 @@ struct TypingEvaluatorTests {
                 baseTerm: "can't make it"
             ) == .exactMatch
         )
+        #expect(
+            TypingEvaluator.check(
+                userInput: "\u{00A0}\u{201C}Pushed   back!\u{201D}\u{00A0}",
+                expectedAnswer: "pushed back",
+                acceptedAnswers: [],
+                baseTerm: "push back"
+            ) == .exactMatch
+        )
     }
 
     @Test func checkDetectsMissingInflection() {

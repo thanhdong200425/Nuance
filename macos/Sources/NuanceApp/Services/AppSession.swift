@@ -106,6 +106,7 @@ struct LearnSessionState: Equatable, Sendable {
     var applySentence: String = ""
     var isEvaluatingApply: Bool = false
     var applyError: String?
+    var commitError: String? = nil
     var outcome: LearnAnswerOutcome?
     var promotedWords: [PromotedWordSummary] = []
 
@@ -139,7 +140,9 @@ final class AppSession {
     var reviewMode: ReviewPracticeMode = .learn
     var learnState = LearnSessionState()
     var applyTargetCardId: String?
+    private var applyReturnMode: ReviewPracticeMode?
     var reviewQueue: [ReviewQueueCard] = []
+    private(set) var nextLearnBatch: [ReviewQueueCard] = []
     var remainingSlots = DailyReviewQueue.defaultDailyCap
     var reviewedTodayCount = 0
     var onHotkeyChanged: ((HotkeyBinding) -> Void)?
@@ -160,7 +163,7 @@ final class AppSession {
     var context: ModelContext { container.mainContext }
 
     var nextLearnBatchCount: Int {
-        min(reviewQueue.count, DailyReviewQueue.learnBatchSize)
+        nextLearnBatch.count
     }
 
     init() {
@@ -286,7 +289,9 @@ final class AppSession {
             try LibraryStore.softDelete(card, context: context)
             if applyTargetCardId == card.id {
                 applyTargetCardId = nil
+                applyReturnMode = nil
             }
+            pruneLearnQueue(removingCardId: card.id, wasDeleted: true)
             refreshReviewQueue()
             Task { await refreshReminder() }
             Task { await syncIfPossible() }
@@ -309,9 +314,32 @@ final class AppSession {
         if learnState.phase == .loading {
             cancelInFlightLearnLoad()
         }
+        if selectedTab == .review && reviewMode != .apply {
+            applyReturnMode = reviewMode
+        } else if selectedTab != .review {
+            applyReturnMode = nil
+        }
         applyTargetCardId = cardId
         reviewMode = .apply
         selectedTab = .review
+    }
+
+    func cancelManualApply() {
+        let targetMode = applyReturnMode ?? .learn
+        applyTargetCardId = nil
+        applyReturnMode = nil
+        setReviewMode(targetMode)
+    }
+
+    func finishManualApplyRating() {
+        let targetMode = applyReturnMode
+        applyTargetCardId = nil
+        applyReturnMode = nil
+        if let targetMode {
+            setReviewMode(targetMode)
+        } else {
+            refreshReviewQueue()
+        }
     }
 
     func onReviewTabAppear() {
@@ -345,12 +373,24 @@ final class AppSession {
         }
         if mode != .apply {
             applyTargetCardId = nil
+            applyReturnMode = nil
         }
         reviewMode = mode
-        if mode == .learn && learnState.phase == .idle {
+        if mode == .learn {
             refreshReviewQueue()
-            if !reviewQueue.isEmpty {
-                startLearnSession()
+            switch learnState.phase {
+            case .idle:
+                if !reviewQueue.isEmpty {
+                    startLearnSession()
+                }
+            case .summary:
+                if !reviewQueue.isEmpty {
+                    startLearnSession(forceReload: true)
+                } else {
+                    learnState.phase = .idle
+                }
+            case .loading, .active, .offlineFallback:
+                break
             }
         }
     }
@@ -370,6 +410,7 @@ final class AppSession {
         if !forceReload && (learnState.phase == .loading || learnState.phase == .active) {
             return
         }
+        audio.stop()
 
         let batchData = fetchNextLearnBatch()
         guard !batchData.inputs.isEmpty else {
@@ -413,7 +454,9 @@ final class AppSession {
                 guard self.learnSessionGeneration == requestGen && !Task.isCancelled else { return }
 
                 let entries = response.items.compactMap { item -> LearnQueueEntry? in
-                    guard let snap = snapshots[item.cardId] else { return nil }
+                    guard let snap = snapshots[item.cardId],
+                          let liveCard = try? LibraryStore.card(id: item.cardId, context: self.context),
+                          liveCard.deletedAt == nil else { return nil }
                     let effectiveType = audioEnabled
                         ? item.exerciseType
                         : TypingEvaluator.toMutedExerciseType(item.exerciseType)
@@ -492,7 +535,7 @@ final class AppSession {
 
     private func fetchNextLearnBatch() -> (inputs: [LearnSessionCardInput], snapshots: [String: LearnCardSnapshot]) {
         refreshReviewQueue()
-        let batchIDs = reviewQueue.prefix(DailyReviewQueue.learnBatchSize).map(\.id)
+        let batchIDs = nextLearnBatch.map(\.id)
         guard !batchIDs.isEmpty else { return ([], [:]) }
 
         let cards = (try? context.fetch(FetchDescriptor<CardEntity>())) ?? []
@@ -536,6 +579,59 @@ final class AppSession {
         return (inputs, snapshots)
     }
 
+    private func pruneLearnQueue(removingCardId cardId: String, wasDeleted: Bool) {
+        guard learnState.phase == .active else { return }
+        if wasDeleted {
+            learnState.promotedWords.removeAll { $0.cardId == cardId }
+        }
+
+        let trailingStart = learnState.currentIndex + 1
+        if trailingStart < learnState.queue.count {
+            var keptTrailing: [LearnQueueEntry] = []
+            for entry in learnState.queue[trailingStart...] {
+                if entry.cardId == cardId {
+                    if !entry.isRetry {
+                        learnState.totalInitialCards = max(0, learnState.totalInitialCards - 1)
+                    }
+                } else {
+                    keptTrailing.append(entry)
+                }
+            }
+            learnState.queue.replaceSubrange(trailingStart..., with: keptTrailing)
+        }
+
+        if learnState.queue.indices.contains(learnState.currentIndex),
+           learnState.queue[learnState.currentIndex].cardId == cardId,
+           learnState.outcome == nil {
+            audio.stop()
+            learnSessionGeneration += 1
+            let removed = learnState.queue.remove(at: learnState.currentIndex)
+            if !removed.isRetry {
+                learnState.totalInitialCards = max(0, learnState.totalInitialCards - 1)
+            }
+            learnState.typedAnswer = ""
+            learnState.hintsUsed = 0
+            learnState.grammarRetryUsed = false
+            learnState.grammarRetryPrompt = nil
+            learnState.applySentence = ""
+            learnState.isEvaluatingApply = false
+            learnState.applyError = nil
+            learnState.commitError = nil
+            learnState.outcome = nil
+
+            if learnState.currentIndex >= learnState.queue.count {
+                if learnState.totalInitialCards == 0 && learnState.currentIndex == 0 {
+                    learnState.phase = .idle
+                } else {
+                    learnState.phase = .summary
+                }
+                refreshReviewQueue()
+            } else if selectedTab == .review && reviewMode == .learn {
+                autoPlayIfListening(learnState.queue[learnState.currentIndex], accent: learnState.accent)
+            }
+        }
+    }
+
     private func autoPlayIfListening(_ entry: LearnQueueEntry, accent: NuanceAccent) {
         guard entry.effectiveType.isListening, !learnState.audioMutedForSession else { return }
         let text = entry.item.audioText ?? entry.item.sentenceEn
@@ -552,6 +648,7 @@ final class AppSession {
         guard let entry = learnState.currentEntry,
               learnState.outcome == nil,
               entry.effectiveType == .listenChoice else { return }
+        learnState.commitError = nil
         let isCorrect = optionId == entry.item.correctOptionId
         let rating = TypingEvaluator.autoGrade(
             exerciseType: entry.effectiveType,
@@ -577,6 +674,7 @@ final class AppSession {
     func updateLearnTypedAnswer(_ value: String) {
         learnState.typedAnswer = value
         learnState.grammarRetryPrompt = nil
+        learnState.commitError = nil
     }
 
     func submitLearnTypedAnswer() {
@@ -639,6 +737,7 @@ final class AppSession {
 
     func giveUpLearnTypedAnswer() {
         guard let entry = learnState.currentEntry, learnState.outcome == nil else { return }
+        learnState.commitError = nil
         let trimmed = learnState.typedAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
         finalizeLearnEntry(
             entry: entry,
@@ -659,6 +758,11 @@ final class AppSession {
         let entryIndex = learnState.currentIndex
         learnState.isEvaluatingApply = true
         learnState.applyError = nil
+        defer {
+            if learnSessionGeneration == sessionGen && learnState.currentIndex == entryIndex {
+                learnState.isEvaluatingApply = false
+            }
+        }
 
         do {
             let response = try await apiClient.evaluateApply(
@@ -683,7 +787,6 @@ final class AppSession {
                 applyScore: response.score,
                 aiRecommendedRating: parsed.recommendedRating
             )
-            learnState.isEvaluatingApply = false
             finalizeLearnEntry(
                 entry: entry,
                 isCorrect: rating != .again,
@@ -695,7 +798,6 @@ final class AppSession {
         } catch {
             guard learnSessionGeneration == sessionGen,
                   learnState.currentIndex == entryIndex else { return }
-            learnState.isEvaluatingApply = false
             learnState.applyError = error.localizedDescription
         }
     }
@@ -712,6 +814,7 @@ final class AppSession {
               learnState.outcome == nil,
               learnState.currentEntry?.id == entry.id else { return }
 
+        learnState.commitError = nil
         isCommittingLearnOutcome = true
         defer { isCommittingLearnOutcome = false }
 
@@ -737,7 +840,10 @@ final class AppSession {
                     feedbackJSON: feedbackJSON,
                     context: context,
                     now: now
-                ) else { return }
+                ) else {
+                    pruneLearnQueue(removingCardId: entry.cardId, wasDeleted: true)
+                    return
+                }
 
                 let nextIntervalLabel = FSRSScheduler.formatInterval(from: now, to: committed.updatedCard.dueAt)
                 if rating == .again {
@@ -787,6 +893,7 @@ final class AppSession {
                 Task { await syncIfPossible() }
             } catch {
                 syncMessage = error.localizedDescription
+                learnState.commitError = error.localizedDescription
             }
         } else {
             if !isCorrect {
@@ -823,6 +930,7 @@ final class AppSession {
 
     func muteAudioForLearnSession() {
         audio.stop()
+        learnState.commitError = nil
         let shouldResetCurrent = learnState.outcome == nil
             && (learnState.currentEntry?.effectiveType.isListening == true)
         for idx in learnState.queue.indices where idx >= learnState.currentIndex {
@@ -840,6 +948,7 @@ final class AppSession {
     }
 
     func unmuteAudioForLearnSession() {
+        learnState.commitError = nil
         var restoredCurrentEntry: LearnQueueEntry?
         for idx in learnState.queue.indices {
             let canRestoreCurrent = idx == learnState.currentIndex && learnState.outcome == nil
@@ -875,6 +984,7 @@ final class AppSession {
         learnState.grammarRetryPrompt = nil
         learnState.applySentence = ""
         learnState.applyError = nil
+        learnState.commitError = nil
 
         if nextIndex >= learnState.queue.count {
             learnState.phase = .summary
@@ -912,10 +1022,12 @@ final class AppSession {
                 now: .now
             )
             reviewQueue = selection.cards
+            nextLearnBatch = selection.nextLearnBatch
             remainingSlots = selection.remainingSlots
             reviewedTodayCount = selection.reviewedTodayCount
         } catch {
             reviewQueue = []
+            nextLearnBatch = []
         }
     }
 
@@ -941,6 +1053,7 @@ final class AppSession {
                 feedbackJSON: feedbackJSON,
                 context: context
             )
+            pruneLearnQueue(removingCardId: cardId, wasDeleted: false)
             refreshReviewQueue()
             Task { await refreshReminder() }
             Task { await syncIfPossible() }

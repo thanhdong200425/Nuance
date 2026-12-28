@@ -4,7 +4,8 @@ import SwiftUI
 struct ApplyModeView: View {
     let card: CardEntity
     let fsrsState: FsrsStateEntity?
-    var onFinished: () -> Void
+    var onCancel: (() -> Void)? = nil
+    var onRated: () -> Void
 
     @Environment(AppSession.self) private var session
     @FocusState private var isEditorFocused: Bool
@@ -85,8 +86,10 @@ struct ApplyModeView: View {
             }
 
             HStack {
-                Button("Quay lại thẻ", action: onFinished)
-                    .buttonStyle(PillButtonStyle())
+                if let onCancel {
+                    Button("Quay lại thẻ", action: onCancel)
+                        .buttonStyle(PillButtonStyle())
+                }
                 Spacer()
                 Button {
                     Task { await submit() }
@@ -118,7 +121,7 @@ struct ApplyModeView: View {
             userSentence: trimmedSentence,
             feedbackJSON: try? ApplyFeedbackParser.encode(feedback.response)
         )
-        onFinished()
+        onRated()
     }
 
     private func submit() async {

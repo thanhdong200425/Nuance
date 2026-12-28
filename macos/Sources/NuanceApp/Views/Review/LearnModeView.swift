@@ -228,6 +228,20 @@ private struct LearnActiveExerciseView: View {
                 contextualApplyBody
             }
 
+            if let commitError = learn.commitError {
+                Text("Không lưu được kết quả ôn tập: \(commitError)")
+                    .font(WarmEditorialTheme.bodyFont(size: 13.5, weight: .medium))
+                    .foregroundStyle(WarmEditorialTheme.accent)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        WarmEditorialTheme.accent.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if let outcome {
                 Divider()
                 outcomeExplanation(outcome)
@@ -236,7 +250,6 @@ private struct LearnActiveExerciseView: View {
         .padding(28)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardSurface(cornerRadius: 28)
-        .textSelection(.enabled)
     }
 
     private var listenChoiceBody: some View {
@@ -276,6 +289,12 @@ private struct LearnActiveExerciseView: View {
         let isListenType = entry.effectiveType == .listenType
         let isGuided = entry.effectiveType == .guidedCloze
         let audioText = entry.item.audioText ?? entry.item.sentenceEn
+        let extra = isGuided ? learn.hintsUsed : max(0, learn.hintsUsed - 1)
+        let mask = TypingEvaluator.buildGuidedMask(
+            expectedAnswer: entry.item.expectedAnswer,
+            extraRevealedLetters: extra
+        )
+        let canRevealMoreHints = (!isGuided && learn.hintsUsed == 0) || (learn.hintsUsed < 4 && mask.contains("_"))
         let typedBinding = Binding(
             get: { session.learnState.typedAnswer },
             set: { session.updateLearnTypedAnswer($0) }
@@ -307,13 +326,9 @@ private struct LearnActiveExerciseView: View {
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                 )
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
 
             if isGuided || learn.hintsUsed > 0 {
-                let extra = isGuided ? learn.hintsUsed : max(0, learn.hintsUsed - 1)
-                let mask = TypingEvaluator.buildGuidedMask(
-                    expectedAnswer: entry.item.expectedAnswer,
-                    extraRevealedLetters: extra
-                )
                 HStack(spacing: 10) {
                     Text("GỢI Ý")
                         .font(WarmEditorialTheme.bodyFont(size: 11, weight: .bold))
@@ -371,6 +386,7 @@ private struct LearnActiveExerciseView: View {
                         session.requestLearnHint()
                     }
                     .buttonStyle(PillButtonStyle(fill: nil))
+                    .disabled(!canRevealMoreHints)
 
                     Button("Bỏ qua") {
                         session.giveUpLearnTypedAnswer()
@@ -413,7 +429,12 @@ private struct LearnActiveExerciseView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                AudioPlayButton(text: entry.term, tint: levelColor)
+                AudioPlayButton(
+                    text: entry.term,
+                    cardId: entry.cardId,
+                    tint: levelColor,
+                    accentOverride: learn.accent
+                )
             }
 
             if outcome == nil {
@@ -515,6 +536,7 @@ private struct LearnActiveExerciseView: View {
                 }
             }
         }
+        .textSelection(.enabled)
     }
 }
 
@@ -531,48 +553,65 @@ private struct LearnListenAudioRow: View {
         let key = AudioPlaybackStatus.key(text: audioText, accent: accent)
         let isLoading = session.audioStatus.loadingKey == key
         let isPlaying = session.audioStatus.playingKey == key
+        let isFailed = session.audioStatus.failedKey == key
+        let errorMessage = isFailed ? session.audioStatus.errorMessage : nil
         let accentLabel = accent.rawValue.uppercased()
+        let buttonTitle = isPlaying
+            ? "Đang phát (\(accentLabel))"
+            : (isFailed ? "Thử nghe lại (\(accentLabel))" : "Nghe câu (\(accentLabel))")
 
-        HStack(spacing: 10) {
-            Button {
-                Task {
-                    await session.playLearnAudio(
-                        text: audioText,
-                        audioUrl: audioUrl,
-                        audioKey: audioKey
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Button {
+                    Task {
+                        await session.playLearnAudio(
+                            text: audioText,
+                            audioUrl: audioUrl,
+                            audioKey: audioKey
+                        )
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        if isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: isPlaying ? "waveform" : (isFailed ? "speaker.slash.fill" : "speaker.wave.2.fill"))
+                                .symbolEffect(.variableColor.iterative, isActive: isPlaying)
+                        }
+                        Text(buttonTitle)
+                            .font(WarmEditorialTheme.bodyFont(size: 14, weight: .semibold))
+                    }
+                    .foregroundStyle(isPlaying ? WarmEditorialTheme.onStrong : WarmEditorialTheme.ink)
+                    .padding(.horizontal, 16)
+                    .frame(height: 40)
+                    .background(
+                        isPlaying ? WarmEditorialTheme.saved : WarmEditorialTheme.sunk,
+                        in: Capsule()
                     )
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    if isLoading {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: isPlaying ? "waveform" : "speaker.wave.2.fill")
-                            .symbolEffect(.variableColor.iterative, isActive: isPlaying)
+                .buttonStyle(PressableStyle())
+                .disabled(isLoading)
+                .help(errorMessage ?? "Nghe câu")
+
+                Spacer()
+
+                if showMuteButton {
+                    Button("Đang không bật loa") {
+                        session.muteAudioForLearnSession()
                     }
-                    Text(isPlaying ? "Đang phát (\(accentLabel))" : "Nghe câu (\(accentLabel))")
-                        .font(WarmEditorialTheme.bodyFont(size: 14, weight: .semibold))
+                    .buttonStyle(.plain)
+                    .font(WarmEditorialTheme.bodyFont(size: 13, weight: .medium))
+                    .foregroundStyle(WarmEditorialTheme.muted)
                 }
-                .foregroundStyle(isPlaying ? WarmEditorialTheme.onStrong : WarmEditorialTheme.ink)
-                .padding(.horizontal, 16)
-                .frame(height: 40)
-                .background(
-                    isPlaying ? WarmEditorialTheme.saved : WarmEditorialTheme.sunk,
-                    in: Capsule()
-                )
             }
-            .buttonStyle(PressableStyle())
-            .disabled(isLoading)
 
-            Spacer()
-
-            if showMuteButton {
-                Button("Đang không bật loa") {
-                    session.muteAudioForLearnSession()
-                }
-                .buttonStyle(.plain)
-                .font(WarmEditorialTheme.bodyFont(size: 13, weight: .medium))
-                .foregroundStyle(WarmEditorialTheme.muted)
+            if isFailed {
+                let detail = errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let detailSuffix = detail.isEmpty ? "." : ": \(detail.hasSuffix(".") ? detail : "\(detail).")"
+                Text("Không phát được audio\(detailSuffix) Bấm để thử lại hoặc chọn \"Đang không bật loa\".")
+                    .font(WarmEditorialTheme.bodyFont(size: 12.5))
+                    .foregroundStyle(WarmEditorialTheme.accent)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

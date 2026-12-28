@@ -97,7 +97,17 @@ enum LibraryStore {
         context: ModelContext,
         now: Date = .now
     ) throws -> CommittedReview? {
-        guard let state = try fsrs(cardId: cardId, context: context) else { return nil }
+        guard let card = try card(id: cardId, context: context), card.deletedAt == nil else {
+            return nil
+        }
+        let state: FsrsStateEntity
+        if let existing = try fsrs(cardId: cardId, context: context) {
+            state = existing
+        } else {
+            let created = FsrsStateEntity(cardId: cardId, dueAt: now, updatedAt: now, needsSync: true)
+            context.insert(created)
+            state = created
+        }
         let preCard = state.fsrsCard
         let preStage = state.stage
         let preStreak = state.stageStreak

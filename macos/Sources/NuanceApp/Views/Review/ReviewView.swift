@@ -54,8 +54,14 @@ struct ReviewView: View {
                 LearnModeView()
             case .apply:
                 if let target = applyTargetCard ?? currentCard {
-                    ApplyModeView(card: target, fsrsState: state(for: target.id), onFinished: leaveApply)
-                        .id(target.id)
+                    let targetState = state(for: target.id)
+                    ApplyModeView(
+                        card: target,
+                        fsrsState: targetState,
+                        onCancel: session.applyTargetCardId != nil ? { session.cancelManualApply() } : nil,
+                        onRated: { session.finishManualApplyRating() }
+                    )
+                    .id("\(target.id)-\(targetState?.reps ?? 0)-\(targetState?.lapses ?? 0)")
                 } else {
                     ReviewDoneView(hasReviewed: session.reviewedTodayCount > 0)
                 }
@@ -89,11 +95,6 @@ struct ReviewView: View {
                 Text(title)
             }
         }
-    }
-
-    private func leaveApply() {
-        session.setReviewMode(.learn)
-        session.refreshReviewQueue()
     }
 
     private var currentCard: CardEntity? {

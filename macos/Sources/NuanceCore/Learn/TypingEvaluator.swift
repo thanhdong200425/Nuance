@@ -7,7 +7,9 @@ public enum TypingCheckResult: Equatable, Sendable {
 }
 
 public enum TypingEvaluator {
-    private static let edgeTrimSet = CharacterSet(charactersIn: " \"'\u{201C}\u{201D}\u{2018}\u{2019}.,!?;:()[]\t\n\r")
+    private static let edgeTrimSet = CharacterSet.whitespacesAndNewlines.union(
+        CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}.,!?;:()[]")
+    )
 
     public static func normalize(_ text: String) -> String {
         let straightQuotes = text
