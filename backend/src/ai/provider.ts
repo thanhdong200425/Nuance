@@ -72,8 +72,8 @@ Return ONLY valid JSON matching this schema (no markdown fences):
   "recommendedRating": 1 | 2 | 3 | 4
 }
 Rating guide (FSRS & Mastery promotion):
-- Score >= 9.0 -> recommendedRating 4 (Easy: idiomatic, effortless, accurate nuance & register)
-- Score 8.0 to 8.9 -> recommendedRating 3 (Good: natural, accurate grammar, meaning, and register)
+- Score >= 9.5 -> recommendedRating 4 (Easy: idiomatic, effortless, accurate nuance & register)
+- Score 8.0 to 9.4 -> recommendedRating 3 (Good: natural, accurate grammar, meaning, and register)
 - Score 5.0 to 7.9 -> recommendedRating 2 (Hard: understandable but noticeable grammar, collocation, or register mismatch)
 - Score < 5.0 -> recommendedRating 1 (Again: wrong meaning, missing target expression, or unnatural rewrite required)
 
