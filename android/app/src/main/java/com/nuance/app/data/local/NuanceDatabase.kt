@@ -16,7 +16,7 @@ import androidx.sqlite.execSQL
         ReviewLogEntity::class,
         LookupHistoryEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class NuanceDatabase : RoomDatabase() {
@@ -36,6 +36,14 @@ abstract class NuanceDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL(
+                    "ALTER TABLE `cards` ADD COLUMN `card_type` TEXT NOT NULL DEFAULT 'vocab'",
+                )
+            }
+        }
+
         @Volatile
         private var instance: NuanceDatabase? = null
 
@@ -46,7 +54,7 @@ abstract class NuanceDatabase : RoomDatabase() {
                     name = "nuance.db",
                 )
                     .setDriver(AndroidSQLiteDriver())
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

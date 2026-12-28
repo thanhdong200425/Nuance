@@ -100,16 +100,23 @@ public enum TypingEvaluator {
         hintsUsed: Int = 0,
         neededGrammarRetry: Bool = false,
         applyScore: Double? = nil,
-        aiRecommendedRating: FsrsRating? = nil
+        aiRecommendedRating: FsrsRating? = nil,
+        usedFramePeek: Bool = false
     ) -> FsrsRating {
-        if exerciseType == .contextualApply {
+        if exerciseType.isApply {
+            let base: FsrsRating
             if let score = applyScore {
-                if score >= 9.0 { return .easy }
-                if score >= 8.0 { return .good }
-                if score >= 5.0 { return .hard }
-                return .again
+                if score >= 9.0 { base = .easy }
+                else if score >= 8.0 { base = .good }
+                else if score >= 5.0 { base = .hard }
+                else { base = .again }
+            } else {
+                base = aiRecommendedRating ?? .again
             }
-            return aiRecommendedRating ?? .again
+            if usedFramePeek && base.rawValue > FsrsRating.hard.rawValue {
+                return .hard
+            }
+            return base
         }
 
         if !isCorrect { return .again }
@@ -117,15 +124,21 @@ public enum TypingEvaluator {
         if hintsUsed == 1 { return .good }
 
         switch exerciseType {
-        case .listenChoice, .guidedCloze, .contextualApply:
+        case .listenChoice, .guidedCloze, .contextualApply, .guidedFrameApply, .blindFrameApply:
             return .good
-        case .typingCloze, .listenType:
+        case .typingCloze, .listenType, .frameCloze:
             return .easy
         }
     }
 
     public static func toRetryExerciseType(_ original: LearnExerciseType) -> LearnExerciseType {
         switch original {
+        case .blindFrameApply:
+            return .guidedFrameApply
+        case .guidedFrameApply:
+            return .frameCloze
+        case .frameCloze:
+            return .frameCloze
         case .contextualApply:
             return .typingCloze
         case .typingCloze, .listenType, .listenChoice, .guidedCloze:
@@ -139,7 +152,7 @@ public enum TypingEvaluator {
             return .guidedCloze
         case .listenType:
             return .typingCloze
-        case .guidedCloze, .typingCloze, .contextualApply:
+        case .guidedCloze, .typingCloze, .contextualApply, .frameCloze, .guidedFrameApply, .blindFrameApply:
             return original
         }
     }

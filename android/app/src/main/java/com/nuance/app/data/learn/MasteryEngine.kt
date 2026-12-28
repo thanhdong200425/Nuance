@@ -105,7 +105,7 @@ object MasteryEngine {
                     )
                 } else {
                     val isApplyPass =
-                        (exerciseType == LearnExerciseType.CONTEXTUAL_APPLY ||
+                        (exerciseType?.isApply == true ||
                             source == ReviewSource.MANUAL_APPLY) &&
                             (applyScore ?: 0.0) >= APPLY_PROMOTION_MIN_SCORE
                     if (isApplyPass) {

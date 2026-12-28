@@ -60,6 +60,10 @@ actor NuanceApiClient {
         try await post(path: "/v1/learn/session", body: request)
     }
 
+    func extractFrames(_ request: FrameExtractRequest) async throws -> FrameExtractResponse {
+        try await post(path: "/v1/frames/extract", body: request)
+    }
+
     func fetchTts(text: String, accent: NuanceAccent = .us) async throws -> TtsResponse {
         try await post(path: "/v1/tts", body: TtsRequest(text: text, accent: accent))
     }

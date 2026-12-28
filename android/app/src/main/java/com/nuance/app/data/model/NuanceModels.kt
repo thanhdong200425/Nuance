@@ -51,6 +51,21 @@ data class LookupRequest(
 
 @Immutable
 @Serializable
+enum class CardType(val apiValue: String, val labelVi: String) {
+    @SerialName("vocab")
+    VOCAB("vocab", "Từ vựng"),
+
+    @SerialName("frame")
+    FRAME("frame", "Writing");
+
+    companion object {
+        fun fromApiValue(value: String?): CardType =
+            entries.firstOrNull { it.apiValue == value?.trim()?.lowercase() } ?: VOCAB
+    }
+}
+
+@Immutable
+@Serializable
 enum class MasteryStage(val apiValue: String, val labelVi: String) {
     @SerialName("passive")
     PASSIVE("passive", "Thụ động"),
@@ -82,10 +97,25 @@ enum class LearnExerciseType(val apiValue: String) {
     LISTEN_TYPE("listen_type"),
 
     @SerialName("contextual_apply")
-    CONTEXTUAL_APPLY("contextual_apply");
+    CONTEXTUAL_APPLY("contextual_apply"),
+
+    @SerialName("frame_cloze")
+    FRAME_CLOZE("frame_cloze"),
+
+    @SerialName("guided_frame_apply")
+    GUIDED_FRAME_APPLY("guided_frame_apply"),
+
+    @SerialName("blind_frame_apply")
+    BLIND_FRAME_APPLY("blind_frame_apply");
 
     val isListening: Boolean
         get() = this == LISTEN_CHOICE || this == LISTEN_TYPE
+
+    val isApply: Boolean
+        get() = this == CONTEXTUAL_APPLY || this == GUIDED_FRAME_APPLY || this == BLIND_FRAME_APPLY
+
+    val isFrameExercise: Boolean
+        get() = this == FRAME_CLOZE || this == GUIDED_FRAME_APPLY || this == BLIND_FRAME_APPLY
 }
 
 @Serializable
@@ -133,6 +163,8 @@ data class ApplyEvaluateRequest(
     val register: String? = null,
     val registerLevel: Int? = null,
     val nuanceVi: String? = null,
+    val cardType: CardType? = null,
+    val exerciseType: LearnExerciseType? = null,
 )
 
 @Immutable
@@ -151,6 +183,7 @@ data class ApplyEvaluateResponse(
 data class LearnSessionCardInput(
     val cardId: String,
     val term: String,
+    val cardType: CardType = CardType.VOCAB,
     val partOfSpeech: String = "",
     val register: String = "",
     val registerLevel: Int? = null,
@@ -220,11 +253,39 @@ data class TtsResponse(
     val contentType: String,
 )
 
+@Serializable
+data class FrameExtractRequest(
+    val input: String,
+    val contextHint: String? = null,
+)
+
+@Immutable
+@Serializable
+data class ExtractedFrame(
+    val frame: String,
+    val functionVi: String,
+    val category: String = "Writing",
+    val register: String = "Học thuật / Writing",
+    val registerLevel: Int? = 5,
+    val nuanceVi: String,
+    val exampleEn: String,
+    val exampleVi: String = "",
+    val clozePrompt: String = "",
+    val suggestedTags: List<String> = listOf("Writing"),
+)
+
+@Immutable
+@Serializable
+data class FrameExtractResponse(
+    val frames: List<ExtractedFrame>,
+)
+
 @Immutable
 @Serializable
 data class CardRecord(
     val id: String,
     val term: String,
+    val cardType: CardType = CardType.VOCAB,
     val ipa: String,
     val partOfSpeech: String,
     val register: String,

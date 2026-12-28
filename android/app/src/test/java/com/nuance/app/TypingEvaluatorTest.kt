@@ -117,13 +117,39 @@ class TypingEvaluatorTest {
                 aiRecommendedRating = FsrsScheduler.RATING_HARD,
             ),
         )
+        assertEquals(
+            FsrsScheduler.RATING_EASY,
+            TypingEvaluator.autoGrade(LearnExerciseType.FRAME_CLOZE, isCorrect = true, hintsUsed = 0),
+        )
+        assertEquals(
+            FsrsScheduler.RATING_HARD,
+            TypingEvaluator.autoGrade(
+                LearnExerciseType.BLIND_FRAME_APPLY,
+                isCorrect = true,
+                applyScore = 9.5,
+                usedFramePeek = true,
+            ),
+        )
+        assertEquals(
+            FsrsScheduler.RATING_AGAIN,
+            TypingEvaluator.autoGrade(
+                LearnExerciseType.BLIND_FRAME_APPLY,
+                isCorrect = false,
+                applyScore = 4.0,
+                usedFramePeek = true,
+            ),
+        )
     }
 
     @Test
     fun retryAndMuteMappersReturnExpectedExerciseTypes() {
         assertEquals(LearnExerciseType.TYPING_CLOZE, TypingEvaluator.toRetryExerciseType(LearnExerciseType.CONTEXTUAL_APPLY))
         assertEquals(LearnExerciseType.GUIDED_CLOZE, TypingEvaluator.toRetryExerciseType(LearnExerciseType.TYPING_CLOZE))
+        assertEquals(LearnExerciseType.GUIDED_FRAME_APPLY, TypingEvaluator.toRetryExerciseType(LearnExerciseType.BLIND_FRAME_APPLY))
+        assertEquals(LearnExerciseType.FRAME_CLOZE, TypingEvaluator.toRetryExerciseType(LearnExerciseType.GUIDED_FRAME_APPLY))
+        assertEquals(LearnExerciseType.FRAME_CLOZE, TypingEvaluator.toRetryExerciseType(LearnExerciseType.FRAME_CLOZE))
         assertEquals(LearnExerciseType.GUIDED_CLOZE, TypingEvaluator.toMutedExerciseType(LearnExerciseType.LISTEN_CHOICE))
         assertEquals(LearnExerciseType.TYPING_CLOZE, TypingEvaluator.toMutedExerciseType(LearnExerciseType.LISTEN_TYPE))
+        assertEquals(LearnExerciseType.FRAME_CLOZE, TypingEvaluator.toMutedExerciseType(LearnExerciseType.FRAME_CLOZE))
     }
 }

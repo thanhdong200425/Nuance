@@ -68,14 +68,14 @@ private struct NavigationPill: View {
                     HStack(spacing: 7) {
                         Image(systemName: tab.symbolName)
                         Text(tab.rawValue)
-                        if tab == .review, !session.reviewQueue.isEmpty {
-                            Text("\(session.reviewQueue.count)")
+                        if tab == .review, session.totalDueBadgeCount > 0 {
+                            Text("\(session.totalDueBadgeCount)")
                                 .font(WarmEditorialTheme.bodyFont(size: 11.5, weight: .bold))
                                 .foregroundStyle(WarmEditorialTheme.onStrong)
                                 .padding(.horizontal, 6)
                                 .frame(minWidth: 19, minHeight: 18)
                                 .background(WarmEditorialTheme.accent, in: Capsule())
-                                .accessibilityLabel("\(session.reviewQueue.count) thẻ đến hạn")
+                                .accessibilityLabel("\(session.totalDueBadgeCount) thẻ đến hạn")
                         }
                     }
                     .font(WarmEditorialTheme.bodyFont(size: 13.5, weight: isCurrent ? .semibold : .medium))

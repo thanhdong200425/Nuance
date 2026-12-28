@@ -131,4 +131,29 @@ struct MasteryEngineTests {
         #expect(flashcardEasy.newStage == .passive)
         #expect(flashcardEasy.newStreak == 1)
     }
+
+    @Test func frameApplyPromotesPromptedToActiveWhenScoreMeetsThreshold() {
+        let promoted = MasteryEngine.transition(
+            currentStage: .prompted,
+            currentStreak: 1,
+            rating: .good,
+            exerciseType: .blindFrameApply,
+            source: .learn,
+            applyScore: 8.5
+        )
+        #expect(promoted.newStage == .active)
+        #expect(promoted.newStreak == 0)
+        #expect(promoted.promoted)
+
+        let cappedByPeek = MasteryEngine.transition(
+            currentStage: .prompted,
+            currentStreak: 1,
+            rating: .hard,
+            exerciseType: .blindFrameApply,
+            source: .learn,
+            applyScore: 9.0
+        )
+        #expect(cappedByPeek.newStage == .prompted)
+        #expect(cappedByPeek.newStreak == 1)
+    }
 }

@@ -20,6 +20,10 @@ import com.nuance.app.data.local.SettingsStore
 import com.nuance.app.data.model.Accent
 import com.nuance.app.data.model.ApplyEvaluateRequest
 import com.nuance.app.data.model.ApplyEvaluateResponse
+import com.nuance.app.data.model.CardType
+import com.nuance.app.data.model.ExtractedFrame
+import com.nuance.app.data.model.FrameExtractRequest
+import com.nuance.app.data.model.FrameExtractResponse
 import com.nuance.app.data.model.FsrsStateRecord
 import com.nuance.app.data.model.HealthResponse
 import com.nuance.app.data.model.LearnExerciseType
@@ -159,6 +163,7 @@ class NuanceRepository(
         val card = CardEntity(
             id = id,
             term = candidate.term.trim(),
+            cardType = CardType.VOCAB.apiValue,
             ipa = candidate.ipa.trim(),
             partOfSpeech = candidate.partOfSpeech.trim(),
             register = candidate.register.trim(),
@@ -179,6 +184,80 @@ class NuanceRepository(
         dao.upsertFsrsState(initialFsrs)
         onSyncEnqueued()
         return card
+    }
+
+    suspend fun extractFrames(
+        input: String,
+        contextHint: String? = null,
+    ): Result<FrameExtractResponse> = runCatching {
+        val s = settingsStore.current()
+        val token = tokenStore.getToken()
+        apiClient.extractFrames(
+            baseUrl = s.apiBaseUrl,
+            token = token,
+            request = FrameExtractRequest(
+                input = input.trim(),
+                contextHint = contextHint?.trim()?.ifEmpty { null },
+            ),
+        )
+    }
+
+    suspend fun saveFrames(
+        frames: List<ExtractedFrame>,
+        sourceQuery: String? = null,
+    ): List<CardEntity> {
+        val saved = mutableListOf<CardEntity>()
+        val now = Instant.now()
+        val ts = now.toString()
+
+        for (frame in frames) {
+            val trimmedFrame = frame.frame.trim()
+            if (trimmedFrame.isEmpty()) continue
+            val existing = dao.findActiveCardByTerm(trimmedFrame)
+            if (existing != null) {
+                saved.add(existing)
+                continue
+            }
+            val cleanedTags = frame.suggestedTags
+                .map { it.trim().removePrefix("#") }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toMutableList()
+            if (cleanedTags.none { it.equals("Writing", ignoreCase = true) }) {
+                cleanedTags.add(0, "Writing")
+            }
+            val exampleEn = frame.exampleEn.trim().ifEmpty { trimmedFrame }
+            val clozePrompt = frame.clozePrompt.trim().ifEmpty { exampleEn }
+            val id = UUID.randomUUID().toString()
+            val card = CardEntity(
+                id = id,
+                term = trimmedFrame,
+                cardType = CardType.FRAME.apiValue,
+                ipa = "",
+                partOfSpeech = frame.category.trim().ifEmpty { "Writing" },
+                register = frame.register.trim().ifEmpty { "Học thuật / Writing" },
+                registerLevel = frame.registerLevel ?: 5,
+                nuanceVi = frame.nuanceVi.trim().ifEmpty { frame.functionVi.trim() },
+                exampleEn = exampleEn,
+                exampleVi = frame.exampleVi.trim(),
+                clozePrompt = clozePrompt,
+                cueVi = frame.functionVi.trim(),
+                tagsJson = json.encodeToString(cleanedTags),
+                sourceQuery = sourceQuery?.trim()?.ifEmpty { null },
+                createdAt = ts,
+                updatedAt = ts,
+                deletedAt = null,
+            )
+            val initialFsrs = FsrsStateEntity.fromRecord(FsrsScheduler.newState(id, now))
+            dao.upsertCard(card)
+            dao.upsertFsrsState(initialFsrs)
+            saved.add(card)
+        }
+
+        if (saved.isNotEmpty()) {
+            onSyncEnqueued()
+        }
+        return saved
     }
 
     suspend fun deleteCard(cardId: String) {
@@ -204,6 +283,7 @@ class NuanceRepository(
             LearnSessionCardInput(
                 cardId = item.card.id,
                 term = item.card.term,
+                cardType = CardType.fromApiValue(item.card.cardType),
                 partOfSpeech = item.card.partOfSpeech,
                 register = item.card.register,
                 registerLevel = item.card.registerLevel,
@@ -248,6 +328,8 @@ class NuanceRepository(
         register: String? = null,
         registerLevel: Int? = null,
         nuanceVi: String? = null,
+        cardType: CardType? = null,
+        exerciseType: LearnExerciseType? = null,
     ): Result<ApplyEvaluateResponse> = runCatching {
         val s = settingsStore.current()
         val token = tokenStore.getToken()
@@ -262,6 +344,8 @@ class NuanceRepository(
                 register = register,
                 registerLevel = registerLevel,
                 nuanceVi = nuanceVi,
+                cardType = cardType,
+                exerciseType = exerciseType,
             ),
         )
     }

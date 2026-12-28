@@ -164,4 +164,21 @@ class NuanceModelsTest {
         assertEquals("passive", state.masteryStage)
         assertEquals(0, state.stageStreak)
     }
+
+    @Test
+    fun cardTypeDefaultsToVocabAndFrameExtractResponseDecodes() {
+        val legacyCard = """
+            {"id":"c1","term":"push back","ipa":"/pʊʃ bæk/","partOfSpeech":"phrasal verb","register":"Work","nuanceVi":"Dời lịch","exampleEn":"Push it back.","exampleVi":"Dời lại.","clozePrompt":"______ it back.","cueVi":"Dời lịch","tags":["Work"],"createdAt":"2026-12-27T00:00:00Z","updatedAt":"2026-12-27T00:00:00Z"}
+        """.trimIndent()
+        val decodedCard = json.decodeFromString<com.nuance.app.data.model.CardRecord>(legacyCard)
+        assertEquals(com.nuance.app.data.model.CardType.VOCAB, decodedCard.cardType)
+
+        val frameRaw = """
+            {"frames":[{"frame":"A ranked first at X%, followed by B (Y%) and C (Z%).","functionVi":"Xếp hạng nối tiếp 3 đối tượng","category":"Task 1 · So sánh","register":"Học thuật / Writing","registerLevel":5,"nuanceVi":"Dùng dấu phẩy trước followed by.","exampleEn":"Norway ranked first at 82%, followed by Sweden (54%) and Germany (30%).","exampleVi":"Na Uy đứng đầu với 82%.","clozePrompt":"Norway ranked first at 82%, ______ Sweden (54%) and Germany (30%).","suggestedTags":["Writing","Task1"]}]}
+        """.trimIndent()
+        val extracted = json.decodeFromString<com.nuance.app.data.model.FrameExtractResponse>(frameRaw)
+        assertEquals(1, extracted.frames.size)
+        assertEquals(5, extracted.frames.first().registerLevel)
+        assertEquals(listOf("Writing", "Task1"), extracted.frames.first().suggestedTags)
+    }
 }

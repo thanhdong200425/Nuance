@@ -43,6 +43,7 @@ private fun decodeTagsCached(tagsJson: String): List<String> {
 data class CardEntity(
     @PrimaryKey val id: String,
     val term: String,
+    @ColumnInfo(name = "card_type", defaultValue = "'vocab'") val cardType: String = "vocab",
     val ipa: String,
     @ColumnInfo(name = "part_of_speech") val partOfSpeech: String,
     val register: String,
@@ -65,6 +66,7 @@ data class CardEntity(
     fun toRecord(): CardRecord = CardRecord(
         id = id,
         term = term,
+        cardType = com.nuance.app.data.model.CardType.fromApiValue(cardType),
         ipa = ipa,
         partOfSpeech = partOfSpeech,
         register = register,
@@ -87,6 +89,7 @@ data class CardEntity(
         fun fromRecord(record: CardRecord): CardEntity = CardEntity(
             id = record.id,
             term = record.term,
+            cardType = record.cardType.apiValue,
             ipa = record.ipa,
             partOfSpeech = record.partOfSpeech,
             register = record.register,

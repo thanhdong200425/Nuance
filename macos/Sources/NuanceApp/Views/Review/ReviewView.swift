@@ -12,7 +12,9 @@ struct ReviewView: View {
             HStack(spacing: 14) {
                 ReviewProgress(done: session.reviewedTodayCount, left: session.reviewQueue.count)
                 Menu {
-                    modeMenuButton("Learn · Thích ứng", mode: .learn)
+                    modeMenuButton("Learn · Từ vựng", mode: .learn)
+                    modeMenuButton("Writing · Khung câu", mode: .writing)
+                    Divider()
                     modeMenuButton("Flashcard · Ôn nhanh", mode: .flashcard)
                     modeMenuButton("Apply · Tự đặt câu", mode: .apply)
                 } label: {
@@ -27,30 +29,52 @@ struct ReviewView: View {
             }
             .frame(maxWidth: 620)
 
-            if session.reviewMode != .learn {
-                HStack {
-                    Text(session.reviewMode == .flashcard ? "Chế độ Flashcard" : "Chế độ Apply")
-                        .font(WarmEditorialTheme.bodyFont(size: 12, weight: .semibold))
-                        .foregroundStyle(WarmEditorialTheme.muted)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(
-                            WarmEditorialTheme.sunk,
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
-                    Spacer()
-                    Button("Về Learn") {
-                        session.setReviewMode(.learn)
+            HStack(spacing: 10) {
+                ReviewTrackSwitcher(
+                    isWriting: session.reviewMode.isWritingTrack,
+                    vocabDueCount: session.vocabReviewQueue.count,
+                    writingDueCount: session.writingReviewQueue.count
+                ) { isWriting in
+                    session.setReviewMode(isWriting ? .writing : .learn)
+                }
+                Spacer()
+                if session.reviewMode == .flashcard || session.reviewMode == .apply {
+                    HStack(spacing: 8) {
+                        Text(session.reviewMode == .flashcard ? "Chế độ Flashcard" : "Chế độ Apply")
+                            .font(WarmEditorialTheme.bodyFont(size: 12, weight: .semibold))
+                            .foregroundStyle(WarmEditorialTheme.muted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(
+                                WarmEditorialTheme.sunk,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                        Button("Về Learn") {
+                            session.setReviewMode(.learn)
+                        }
+                        .buttonStyle(.plain)
+                        .font(WarmEditorialTheme.bodyFont(size: 13, weight: .semibold))
+                        .foregroundStyle(WarmEditorialTheme.saved)
+                    }
+                } else if session.reviewMode == .writing {
+                    Button {
+                        session.isAddWritingSheetPresented = true
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("Thêm khung câu")
+                        }
+                        .font(WarmEditorialTheme.bodyFont(size: 12.5, weight: .semibold))
+                        .foregroundStyle(WarmEditorialTheme.saved)
                     }
                     .buttonStyle(.plain)
-                    .font(WarmEditorialTheme.bodyFont(size: 13, weight: .semibold))
-                    .foregroundStyle(WarmEditorialTheme.saved)
                 }
-                .frame(maxWidth: 620)
             }
+            .frame(maxWidth: 620)
 
             switch session.reviewMode {
-            case .learn:
+            case .learn, .writing:
                 LearnModeView()
             case .apply:
                 if let target = applyTargetCard ?? currentCard {
@@ -83,6 +107,10 @@ struct ReviewView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { session.onReviewTabAppear() }
         .onDisappear { session.onReviewTabDisappear() }
+        .sheet(isPresented: Bindable(session).isAddWritingSheetPresented) {
+            AddWritingFrameSheet()
+                .environment(session)
+        }
     }
 
     private func modeMenuButton(_ title: String, mode: ReviewPracticeMode) -> some View {
@@ -109,6 +137,53 @@ struct ReviewView: View {
 
     private func state(for cardId: String) -> FsrsStateEntity? {
         states.first { $0.cardId == cardId }
+    }
+}
+
+private struct ReviewTrackSwitcher: View {
+    let isWriting: Bool
+    let vocabDueCount: Int
+    let writingDueCount: Int
+    var onSelectWriting: (Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            pillButton(title: "Từ vựng", count: vocabDueCount, isSelected: !isWriting) {
+                onSelectWriting(false)
+            }
+            pillButton(title: "Writing", count: writingDueCount, isSelected: isWriting) {
+                onSelectWriting(true)
+            }
+        }
+        .padding(3)
+        .background(WarmEditorialTheme.sunk, in: Capsule())
+    }
+
+    private func pillButton(title: String, count: Int, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(WarmEditorialTheme.bodyFont(size: 11, weight: .bold))
+                        .foregroundStyle(isSelected ? WarmEditorialTheme.background : WarmEditorialTheme.muted)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            isSelected ? WarmEditorialTheme.background.opacity(0.22) : WarmEditorialTheme.ink.opacity(0.08),
+                            in: Capsule()
+                        )
+                }
+            }
+            .font(WarmEditorialTheme.bodyFont(size: 12.5, weight: isSelected ? .semibold : .medium))
+            .foregroundStyle(isSelected ? WarmEditorialTheme.background : WarmEditorialTheme.muted)
+            .padding(.horizontal, 12)
+            .frame(height: 27)
+            .background(isSelected ? WarmEditorialTheme.ink : .clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

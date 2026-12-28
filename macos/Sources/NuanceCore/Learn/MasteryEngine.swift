@@ -115,7 +115,7 @@ public enum MasteryEngine {
                 )
             }
             let isApplyPass =
-                (exerciseType == .contextualApply || source == .manualApply)
+                (exerciseType?.isApply == true || source == .manualApply)
                     && (applyScore ?? 0.0) >= applyPromotionMinScore
             if isApplyPass {
                 return MasteryTransition(

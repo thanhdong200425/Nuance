@@ -4,6 +4,8 @@ import SwiftUI
 /// The fields that a lookup candidate and a saved card have in common.
 struct EntryContent {
     var term: String
+    var cardType: CardType
+    var cueVi: String
     var ipa: String
     var partOfSpeech: String
     var register: String
@@ -22,6 +24,8 @@ struct EntryContent {
 
     init(_ candidate: LookupCandidate) {
         term = candidate.term
+        cardType = .vocab
+        cueVi = candidate.cueVi
         ipa = candidate.ipa
         partOfSpeech = candidate.partOfSpeech
         register = candidate.register
@@ -35,6 +39,8 @@ struct EntryContent {
 
     init(_ card: CardEntity) {
         term = card.term
+        cardType = card.kind
+        cueVi = card.cueVi
         ipa = card.ipa
         partOfSpeech = card.partOfSpeech
         register = card.register
@@ -53,19 +59,37 @@ struct EntryDetail<Footer: View>: View {
     @ViewBuilder var footer: Footer
 
     private var color: Color { WarmEditorialTheme.levelColor(entry.level) }
+    private var isFrame: Bool { entry.cardType == .frame }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 5) {
+                    if isFrame {
+                        HStack(spacing: 8) {
+                            Text("WRITING FRAME")
+                                .font(WarmEditorialTheme.bodyFont(size: 11, weight: .bold))
+                                .foregroundStyle(color)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(color.opacity(0.14), in: Capsule())
+                            if !entry.cueVi.isEmpty {
+                                Text(entry.cueVi)
+                                    .font(WarmEditorialTheme.bodyFont(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(WarmEditorialTheme.muted)
+                            }
+                        }
+                    }
                     Text(entry.term)
-                        .font(WarmEditorialTheme.englishFont(size: 36, weight: .bold))
+                        .font(WarmEditorialTheme.englishFont(size: isFrame ? 23 : 36, weight: isFrame ? .semibold : .bold))
                         .foregroundStyle(color)
                         .fixedSize(horizontal: false, vertical: true)
                     EntryMeta(ipa: entry.ipa, partOfSpeech: entry.partOfSpeech)
                 }
                 Spacer(minLength: 0)
-                AudioPlayButton(text: entry.term, cardId: entry.cardId, tint: color)
+                if !isFrame {
+                    AudioPlayButton(text: entry.term, cardId: entry.cardId, tint: color)
+                }
             }
 
             LevelNote(level: entry.level, fallback: entry.register)
@@ -106,8 +130,12 @@ struct EntryMeta: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Text(ipa)
-            Text(partOfSpeech)
+            if !ipa.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(ipa)
+            }
+            if !partOfSpeech.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(partOfSpeech)
+            }
         }
         .font(WarmEditorialTheme.bodyFont(size: 14))
         .foregroundStyle(WarmEditorialTheme.muted)

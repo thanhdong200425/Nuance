@@ -93,18 +93,25 @@ object TypingEvaluator {
         neededGrammarRetry: Boolean = false,
         applyScore: Double? = null,
         aiRecommendedRating: Int? = null,
+        usedFramePeek: Boolean = false,
     ): Int {
-        if (exerciseType == LearnExerciseType.CONTEXTUAL_APPLY) {
-            if (applyScore != null) {
-                return when {
+        if (exerciseType.isApply) {
+            val base = if (applyScore != null) {
+                when {
                     applyScore >= 9.0 -> FsrsScheduler.RATING_EASY
                     applyScore >= 8.0 -> FsrsScheduler.RATING_GOOD
                     applyScore >= 5.0 -> FsrsScheduler.RATING_HARD
                     else -> FsrsScheduler.RATING_AGAIN
                 }
+            } else {
+                aiRecommendedRating?.coerceIn(FsrsScheduler.RATING_AGAIN, FsrsScheduler.RATING_EASY)
+                    ?: FsrsScheduler.RATING_AGAIN
             }
-            return aiRecommendedRating?.coerceIn(FsrsScheduler.RATING_AGAIN, FsrsScheduler.RATING_EASY)
-                ?: FsrsScheduler.RATING_AGAIN
+            return if (usedFramePeek && base > FsrsScheduler.RATING_HARD) {
+                FsrsScheduler.RATING_HARD
+            } else {
+                base
+            }
         }
 
         if (!isCorrect) return FsrsScheduler.RATING_AGAIN
@@ -116,12 +123,19 @@ object TypingEvaluator {
             LearnExerciseType.GUIDED_CLOZE -> FsrsScheduler.RATING_GOOD
             LearnExerciseType.TYPING_CLOZE,
             LearnExerciseType.LISTEN_TYPE,
+            LearnExerciseType.FRAME_CLOZE,
             -> FsrsScheduler.RATING_EASY
-            LearnExerciseType.CONTEXTUAL_APPLY -> FsrsScheduler.RATING_GOOD
+            LearnExerciseType.CONTEXTUAL_APPLY,
+            LearnExerciseType.GUIDED_FRAME_APPLY,
+            LearnExerciseType.BLIND_FRAME_APPLY,
+            -> FsrsScheduler.RATING_GOOD
         }
     }
 
     fun toRetryExerciseType(original: LearnExerciseType): LearnExerciseType = when (original) {
+        LearnExerciseType.BLIND_FRAME_APPLY -> LearnExerciseType.GUIDED_FRAME_APPLY
+        LearnExerciseType.GUIDED_FRAME_APPLY -> LearnExerciseType.FRAME_CLOZE
+        LearnExerciseType.FRAME_CLOZE -> LearnExerciseType.FRAME_CLOZE
         LearnExerciseType.CONTEXTUAL_APPLY -> LearnExerciseType.TYPING_CLOZE
         LearnExerciseType.TYPING_CLOZE,
         LearnExerciseType.LISTEN_TYPE,

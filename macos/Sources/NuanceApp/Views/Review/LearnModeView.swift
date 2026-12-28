@@ -9,7 +9,11 @@ struct LearnModeView: View {
         switch learn.phase {
         case .idle:
             if session.reviewQueue.isEmpty {
-                ReviewDoneView(hasReviewed: session.reviewedTodayCount > 0)
+                if session.reviewMode.isWritingTrack {
+                    WritingEmptyCard()
+                } else {
+                    ReviewDoneView(hasReviewed: session.reviewedTodayCount > 0)
+                }
             } else {
                 LearnIdleCard()
             }
@@ -21,6 +25,8 @@ struct LearnModeView: View {
             if let entry = learn.currentEntry {
                 LearnActiveExerciseView(entry: entry, learn: learn)
                     .id("\(entry.id)-\(entry.effectiveType.rawValue)")
+            } else if session.reviewMode.isWritingTrack {
+                WritingEmptyCard()
             } else {
                 ReviewDoneView(hasReviewed: session.reviewedTodayCount > 0)
             }
@@ -30,27 +36,80 @@ struct LearnModeView: View {
     }
 }
 
+private struct WritingEmptyCard: View {
+    @Environment(AppSession.self) private var session
+
+    var body: some View {
+        let hasFrames = session.writingTotalCardCount > 0
+        VStack(spacing: 12) {
+            Image(systemName: hasFrames ? "checkmark" : "square.and.pencil")
+                .font(.system(size: 32, weight: .bold))
+                .foregroundStyle(WarmEditorialTheme.onStrong)
+                .frame(width: 78, height: 78)
+                .background(
+                    (hasFrames ? WarmEditorialTheme.saved : WarmEditorialTheme.levelColor(.formal))
+                        .shadow(.inner(color: .black.opacity(0.16), radius: 0, y: -4)),
+                    in: Circle()
+                )
+                .padding(.bottom, 6)
+            Text(hasFrames ? "Xong khung Writing hôm nay" : "Chưa có khung câu Writing nào")
+                .font(WarmEditorialTheme.bodyFont(size: 24, weight: .bold))
+                .foregroundStyle(WarmEditorialTheme.ink)
+            Text(hasFrames
+                ? "Bạn đã có \(session.writingTotalCardCount) khung câu. Muốn luyện thêm ngay trước khi viết?"
+                : "Dán 1 câu mẫu hay hoặc cả danh sách khung câu để AI tách và tạo bài luyện phản xạ Writing.")
+                .font(WarmEditorialTheme.bodyFont(size: 15))
+                .foregroundStyle(WarmEditorialTheme.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 420)
+            HStack(spacing: 10) {
+                Button("Thêm khung câu") {
+                    session.isAddWritingSheetPresented = true
+                }
+                .buttonStyle(PillButtonStyle(fill: hasFrames ? nil : WarmEditorialTheme.ink))
+                if hasFrames {
+                    Button("Luyện thêm khung câu") {
+                        session.startLearnSession(forceReload: true, practiceAllFrames: true)
+                    }
+                    .buttonStyle(PillButtonStyle(fill: WarmEditorialTheme.ink))
+                }
+            }
+            .padding(.top, 6)
+        }
+        .padding(32)
+        .frame(maxWidth: 560)
+        .cardSurface(cornerRadius: 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 private struct LearnIdleCard: View {
     @Environment(AppSession.self) private var session
 
     var body: some View {
+        let isWriting = session.reviewMode.isWritingTrack
         VStack(spacing: 16) {
             VStack(spacing: 6) {
-                Text("Phiên Learn thích ứng")
+                Text(isWriting ? "Phiên Writing · Khung câu" : "Phiên Learn thích ứng")
                     .font(WarmEditorialTheme.bodyFont(size: 24, weight: .bold))
                     .foregroundStyle(WarmEditorialTheme.ink)
-                Text("AI sẽ soạn tối đa \(max(1, session.nextLearnBatchCount)) bài tập ngữ cảnh mới phù hợp bậc thành thạo của bạn.")
+                Text(isWriting
+                    ? "AI sẽ tạo đề số liệu / ý tưởng mới để bạn luyện \(max(1, session.nextLearnBatchCount)) khung câu xương sống."
+                    : "AI sẽ soạn tối đa \(max(1, session.nextLearnBatchCount)) bài tập ngữ cảnh mới phù hợp bậc thành thạo của bạn.")
                     .font(WarmEditorialTheme.bodyFont(size: 15))
                     .foregroundStyle(WarmEditorialTheme.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
-                Button("Ôn Flashcard nhanh") {
-                    session.setReviewMode(.flashcard)
+                if !isWriting {
+                    Button("Ôn Flashcard nhanh") {
+                        session.setReviewMode(.flashcard)
+                    }
+                    .buttonStyle(PillButtonStyle(fill: nil))
                 }
-                .buttonStyle(PillButtonStyle(fill: nil))
-                Button("Bắt đầu phiên Learn") {
+                Button(isWriting ? "Bắt đầu luyện Writing" : "Bắt đầu phiên Learn") {
                     session.startLearnSession(forceReload: true)
                 }
                 .buttonStyle(PillButtonStyle(fill: WarmEditorialTheme.ink))
@@ -67,21 +126,26 @@ private struct LearnLoadingCard: View {
     @Environment(AppSession.self) private var session
 
     var body: some View {
+        let isWriting = session.reviewMode.isWritingTrack
         VStack(spacing: 14) {
             ProgressView()
                 .controlSize(.regular)
-            Text("Đang tạo phiên ngữ cảnh mới…")
+            Text(isWriting ? "Đang tạo đề Writing mới…" : "Đang tạo phiên ngữ cảnh mới…")
                 .font(WarmEditorialTheme.bodyFont(size: 19, weight: .semibold))
                 .foregroundStyle(WarmEditorialTheme.ink)
-            Text("AI đang soạn tình huống tự nhiên và chuẩn bị audio nghe.")
+            Text(isWriting
+                ? "AI đang sinh số liệu và tình huống Writing bám sát khung câu của bạn."
+                : "AI đang soạn tình huống tự nhiên và chuẩn bị audio nghe.")
                 .font(WarmEditorialTheme.bodyFont(size: 14))
                 .foregroundStyle(WarmEditorialTheme.muted)
                 .multilineTextAlignment(.center)
-            Button("Ôn Flashcard nhanh") {
-                session.setReviewMode(.flashcard)
+            if !isWriting {
+                Button("Ôn Flashcard nhanh") {
+                    session.setReviewMode(.flashcard)
+                }
+                .buttonStyle(PillButtonStyle(fill: nil))
+                .padding(.top, 4)
             }
-            .buttonStyle(PillButtonStyle(fill: nil))
-            .padding(.top, 4)
         }
         .padding(32)
         .frame(maxWidth: 560)
@@ -222,10 +286,12 @@ private struct LearnActiveExerciseView: View {
             switch entry.effectiveType {
             case .listenChoice:
                 listenChoiceBody
-            case .guidedCloze, .typingCloze, .listenType:
+            case .guidedCloze, .typingCloze, .listenType, .frameCloze:
                 typingBody
             case .contextualApply:
                 contextualApplyBody
+            case .guidedFrameApply, .blindFrameApply:
+                writingFrameApplyBody
             }
 
             if let commitError = learn.commitError {
@@ -288,6 +354,7 @@ private struct LearnActiveExerciseView: View {
     private var typingBody: some View {
         let isListenType = entry.effectiveType == .listenType
         let isGuided = entry.effectiveType == .guidedCloze
+        let isFrameCloze = entry.effectiveType == .frameCloze
         let audioText = entry.item.audioText ?? entry.item.sentenceEn
         let extra = isGuided ? learn.hintsUsed : max(0, learn.hintsUsed - 1)
         let mask = TypingEvaluator.buildGuidedMask(
@@ -301,8 +368,15 @@ private struct LearnActiveExerciseView: View {
         )
 
         return VStack(alignment: .leading, spacing: 14) {
+            if isFrameCloze && !entry.cueVi.isEmpty {
+                Text(entry.cueVi.uppercased())
+                    .font(WarmEditorialTheme.bodyFont(size: 11.5, weight: .bold))
+                    .lineSpacing(3)
+                    .foregroundStyle(levelColor)
+            }
             Text(isListenType ? "Nghe câu và gõ lại đúng cụm từ còn thiếu" : entry.item.contextPromptVi)
                 .font(WarmEditorialTheme.bodyFont(size: 18, weight: .semibold))
+                .lineSpacing(6)
                 .foregroundStyle(WarmEditorialTheme.ink)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -318,6 +392,7 @@ private struct LearnActiveExerciseView: View {
 
             Text(entry.item.blankedSentenceEn)
                 .font(WarmEditorialTheme.englishFont(size: 20, weight: .medium))
+                .lineSpacing(6)
                 .foregroundStyle(WarmEditorialTheme.ink)
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -425,6 +500,7 @@ private struct LearnActiveExerciseView: View {
                         .foregroundStyle(levelColor)
                     Text("Tình huống: \(entry.item.contextPromptVi)")
                         .font(WarmEditorialTheme.bodyFont(size: 15))
+                        .lineSpacing(4)
                         .foregroundStyle(WarmEditorialTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -491,6 +567,139 @@ private struct LearnActiveExerciseView: View {
         }
     }
 
+    private var writingFrameApplyBody: some View {
+        let isBlind = entry.effectiveType == .blindFrameApply
+        let showFrameSkeleton = !isBlind || learn.frameHintRevealed || outcome != nil
+        let sentenceBinding = Binding(
+            get: { session.learnState.applySentence },
+            set: {
+                session.learnState.applySentence = $0
+                session.learnState.applyError = nil
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text(isBlind ? "PHẢN XẠ PHÒNG THI · ẨN KHUNG" : "VIẾT THEO KHUNG GỢI Ý")
+                        .font(WarmEditorialTheme.bodyFont(size: 11, weight: .bold))
+                        .foregroundStyle(isBlind ? WarmEditorialTheme.accent : levelColor)
+                    if !entry.partOfSpeech.isEmpty {
+                        Text("· \(entry.partOfSpeech)")
+                            .font(WarmEditorialTheme.bodyFont(size: 11.5, weight: .medium))
+                            .foregroundStyle(WarmEditorialTheme.muted)
+                    }
+                }
+                if !entry.cueVi.isEmpty {
+                    Text("Mục tiêu: \(entry.cueVi)")
+                        .font(WarmEditorialTheme.bodyFont(size: 14.5, weight: .semibold))
+                        .lineSpacing(4)
+                        .foregroundStyle(WarmEditorialTheme.muted)
+                }
+                Text(entry.item.contextPromptVi)
+                    .font(WarmEditorialTheme.bodyFont(size: 17.5, weight: .semibold))
+                    .lineSpacing(6)
+                    .foregroundStyle(WarmEditorialTheme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if showFrameSkeleton {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("KHUNG CÂU XƯƠNG SỐNG")
+                        .font(WarmEditorialTheme.bodyFont(size: 10.5, weight: .bold))
+                        .foregroundStyle(levelColor)
+                    Text(entry.term)
+                        .font(WarmEditorialTheme.englishFont(size: 17, weight: .semibold))
+                        .lineSpacing(5)
+                        .foregroundStyle(WarmEditorialTheme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !entry.nuanceVi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text(entry.nuanceVi)
+                            .font(WarmEditorialTheme.bodyFont(size: 13))
+                            .lineSpacing(4)
+                            .foregroundStyle(WarmEditorialTheme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(levelColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(levelColor.opacity(0.28), lineWidth: 1)
+                )
+            } else {
+                Button {
+                    session.revealBlindFrameHint()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "eye")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        Text("Hé lộ khung câu (giới hạn tối đa mức Khó)")
+                            .font(WarmEditorialTheme.bodyFont(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(WarmEditorialTheme.muted)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(WarmEditorialTheme.sunk, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(PressableStyle())
+            }
+
+            if outcome == nil {
+                TextField(
+                    "Câu Writing của bạn",
+                    text: sentenceBinding,
+                    prompt: Text("Viết 1 câu tiếng Anh học thuật hoàn chỉnh theo dữ liệu trên…"),
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .labelsHidden()
+                .lineLimit(3...7)
+                .font(WarmEditorialTheme.englishFont(size: 17.5, weight: .medium))
+                .focused($isInputFocused)
+                .padding(14)
+                .background(
+                    WarmEditorialTheme.sunk,
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+                .onAppear { isInputFocused = true }
+
+                if let error = learn.applyError {
+                    Text("Chưa chấm được câu này. \(error)")
+                        .font(WarmEditorialTheme.bodyFont(size: 13.5))
+                        .foregroundStyle(WarmEditorialTheme.accent)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack {
+                    Spacer()
+                    Button {
+                        Task { await session.evaluateLearnApply() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if learn.isEvaluatingApply {
+                                ProgressView().controlSize(.small)
+                                Text("Đang chấm câu…")
+                            } else {
+                                Text("Chấm Writing với AI")
+                                KeyHint("⌘⏎")
+                            }
+                        }
+                    }
+                    .buttonStyle(PillButtonStyle(fill: levelColor))
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(
+                        learn.applySentence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || learn.isEvaluatingApply
+                    )
+                }
+            } else if let feedback = outcome?.applyFeedback {
+                ApplyFeedbackCard(feedback: feedback, color: levelColor)
+            }
+        }
+    }
+
     @ViewBuilder
     private func outcomeExplanation(_ outcome: LearnAnswerOutcome) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -512,7 +721,7 @@ private struct LearnActiveExerciseView: View {
                 )
             }
 
-            if entry.effectiveType != .contextualApply {
+            if !entry.effectiveType.isApply {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(outcome.isCorrect ? "Chính xác · \(entry.term)" : "Đáp án: \(entry.item.expectedAnswer)")
                         .font(WarmEditorialTheme.bodyFont(size: 16, weight: .bold))
@@ -520,15 +729,18 @@ private struct LearnActiveExerciseView: View {
                     Text("“\(entry.item.sentenceEn)”")
                         .font(WarmEditorialTheme.englishFont(size: 16.5, weight: .medium))
                         .italic()
+                        .lineSpacing(4)
                         .foregroundStyle(WarmEditorialTheme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(entry.item.sentenceVi)
                         .font(WarmEditorialTheme.bodyFont(size: 14))
+                        .lineSpacing(4)
                         .foregroundStyle(WarmEditorialTheme.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     if !entry.item.explanationVi.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         Text(entry.item.explanationVi)
                             .font(WarmEditorialTheme.bodyFont(size: 14))
+                            .lineSpacing(4)
                             .foregroundStyle(WarmEditorialTheme.ink)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 2)
@@ -730,6 +942,10 @@ private struct LearnOutcomeDock: View {
                     Text(outcome.rating.labelVi)
                         .fontWeight(.semibold)
                         .foregroundStyle(gradeColor)
+                    if outcome.usedFramePeek {
+                        Text("(có xem khung)")
+                            .foregroundStyle(WarmEditorialTheme.muted)
+                    }
                     Text("· hẹn lại \(outcome.nextIntervalLabel)")
                         .foregroundStyle(WarmEditorialTheme.muted)
                 }
@@ -805,6 +1021,18 @@ private struct LearnSummaryView: View {
                     session.startLearnSession(forceReload: true)
                 }
                 .buttonStyle(PillButtonStyle(fill: WarmEditorialTheme.ink))
+                .padding(.top, 6)
+            } else if session.reviewMode.isWritingTrack {
+                HStack(spacing: 10) {
+                    Button("Thêm khung câu") {
+                        session.isAddWritingSheetPresented = true
+                    }
+                    .buttonStyle(PillButtonStyle(fill: nil))
+                    Button("Luyện thêm khung câu") {
+                        session.startLearnSession(forceReload: true, practiceAllFrames: true)
+                    }
+                    .buttonStyle(PillButtonStyle(fill: WarmEditorialTheme.ink))
+                }
                 .padding(.top, 6)
             } else {
                 Button("Tra từ mới") {

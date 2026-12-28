@@ -3,6 +3,7 @@ import { z } from "zod";
 export const AccentSchema = z.enum(["us", "uk"]);
 export const LookupModeSchema = z.enum(["vi_concept", "vi_situation", "en_explain"]);
 export const ReviewModeSchema = z.enum(["recall", "cloze", "apply"]);
+export const CardTypeSchema = z.enum(["vocab", "frame"]);
 export const MasteryStageSchema = z.enum(["passive", "prompted", "active"]);
 export const LearnExerciseTypeSchema = z.enum([
   "listen_choice",
@@ -10,6 +11,9 @@ export const LearnExerciseTypeSchema = z.enum([
   "typing_cloze",
   "listen_type",
   "contextual_apply",
+  "frame_cloze",
+  "guided_frame_apply",
+  "blind_frame_apply",
 ]);
 export const RatingSchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]);
 
@@ -52,12 +56,14 @@ export const LookupPayloadSchema = z.object({
 
 export const ApplyEvaluateRequestSchema = z.object({
   cardId: z.string().optional(),
-  term: z.string().trim().min(1).max(200),
+  term: z.string().trim().min(1).max(500),
   contextPromptVi: z.string().trim().min(1).max(500),
   userSentence: z.string().trim().min(1).max(500),
   register: z.string().trim().max(120).optional(),
   registerLevel: RegisterLevelSchema.nullable().optional(),
   nuanceVi: z.string().trim().max(600).optional(),
+  cardType: CardTypeSchema.optional(),
+  exerciseType: LearnExerciseTypeSchema.optional(),
 });
 
 export const ApplyEvaluateResponseSchema = z.object({
@@ -72,7 +78,8 @@ export const ApplyEvaluateResponseSchema = z.object({
 
 export const LearnSessionCardInputSchema = z.object({
   cardId: z.string().min(1),
-  term: z.string().trim().min(1).max(200),
+  term: z.string().trim().min(1).max(500),
+  cardType: CardTypeSchema.optional().default("vocab"),
   partOfSpeech: z.string().trim().max(80).default(""),
   register: z.string().trim().max(120).default(""),
   registerLevel: RegisterLevelSchema.nullable().optional(),
@@ -151,9 +158,32 @@ export const TtsRequestSchema = z.object({
   accent: AccentSchema.default("us"),
 });
 
+export const FrameExtractRequestSchema = z.object({
+  input: z.string().trim().min(1).max(4000),
+  contextHint: z.string().trim().max(300).optional(),
+});
+
+export const ExtractedFrameSchema = z.object({
+  frame: z.string().trim().min(1).max(500),
+  functionVi: z.string().trim().min(1).max(300),
+  category: z.string().trim().min(1).max(80).default("Writing"),
+  register: z.string().trim().min(1).max(120).default("Học thuật / Writing"),
+  registerLevel: RegisterLevelSchema.optional().catch(undefined),
+  nuanceVi: z.string().trim().min(1).max(600),
+  exampleEn: z.string().trim().min(1).max(500),
+  exampleVi: z.string().trim().min(1).max(500),
+  clozePrompt: z.string().trim().min(1).max(500),
+  suggestedTags: z.array(z.string().trim().min(1)).default(["Writing"]),
+});
+
+export const FrameExtractResponseSchema = z.object({
+  frames: z.array(ExtractedFrameSchema).min(1).max(12),
+});
+
 export const CardRecordSchema = z.object({
   id: z.string().min(1),
   term: z.string().min(1),
+  cardType: CardTypeSchema.optional(),
   ipa: z.string(),
   partOfSpeech: z.string(),
   register: z.string(),
@@ -209,6 +239,7 @@ export const SyncRequestSchema = z.object({
 export type LookupPayload = z.infer<typeof LookupPayloadSchema>;
 export type ApplyEvaluateRequest = z.infer<typeof ApplyEvaluateRequestSchema>;
 export type ApplyEvaluateResponse = z.infer<typeof ApplyEvaluateResponseSchema>;
+export type CardType = z.infer<typeof CardTypeSchema>;
 export type MasteryStage = z.infer<typeof MasteryStageSchema>;
 export type LearnExerciseType = z.infer<typeof LearnExerciseTypeSchema>;
 export type LearnSessionCardInput = z.infer<typeof LearnSessionCardInputSchema>;
@@ -218,6 +249,9 @@ export type LearnExerciseItem = z.infer<typeof LearnExerciseItemSchema>;
 export type LearnSessionAiItem = z.infer<typeof LearnSessionAiItemSchema>;
 export type LearnSessionAiPayload = z.infer<typeof LearnSessionAiPayloadSchema>;
 export type LearnSessionResponse = z.infer<typeof LearnSessionResponseSchema>;
+export type FrameExtractRequest = z.infer<typeof FrameExtractRequestSchema>;
+export type ExtractedFrame = z.infer<typeof ExtractedFrameSchema>;
+export type FrameExtractResponse = z.infer<typeof FrameExtractResponseSchema>;
 export type CardRecord = z.infer<typeof CardRecordSchema>;
 export type FsrsStateRecord = z.infer<typeof FsrsStateRecordSchema>;
 export type ReviewLogRecord = z.infer<typeof ReviewLogRecordSchema>;

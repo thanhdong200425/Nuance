@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Env } from "./env";
 import { bearerAuth } from "./middleware/auth";
 import { applyRoute } from "./routes/apply";
+import { framesRoute } from "./routes/frames";
 import { learnRoute } from "./routes/learn";
 import { lookupRoute } from "./routes/lookup";
 import { syncRoute } from "./routes/sync";
@@ -25,6 +26,7 @@ app.use("/v1/*", bearerAuth);
 
 app.route("/v1/lookup", lookupRoute);
 app.route("/v1/apply", applyRoute);
+app.route("/v1/frames", framesRoute);
 app.route("/v1/learn", learnRoute);
 app.route("/v1/tts", ttsRoute);
 app.route("/v1/audio", audioRoute);

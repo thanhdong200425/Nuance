@@ -13,6 +13,7 @@ struct LibraryView: View {
 
     @State private var searchText = ""
     @State private var selectedTag: String?
+    @State private var selectedTypeFilter: CardType?
     @State private var showsDueOnly = false
     @State private var selectedID: String?
     @State private var cardToDelete: CardEntity?
@@ -49,29 +50,60 @@ struct LibraryView: View {
         } message: { _ in
             Text("Lịch ôn của thẻ cũng bị xóa.")
         }
+        .sheet(isPresented: Bindable(session).isAddWritingSheetPresented) {
+            AddWritingFrameSheet()
+                .environment(session)
+        }
     }
 
     private func sidebar(rows: [CardEntity], selected: CardEntity?, stateByID: [String: FsrsStateEntity]) -> some View {
         VStack(spacing: 9) {
-            HStack(spacing: 9) {
-                Image(systemName: "magnifyingglass").foregroundStyle(WarmEditorialTheme.muted)
-                TextField("Tìm trong kho từ", text: $searchText)
-                    .textFieldStyle(.plain)
-                    .font(WarmEditorialTheme.bodyFont(size: 14))
-                if !searchText.isEmpty {
-                    Button { searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(WarmEditorialTheme.muted)
-                        .accessibilityLabel("Xóa từ khóa")
+            HStack(spacing: 8) {
+                HStack(spacing: 9) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(WarmEditorialTheme.muted)
+                    TextField("Tìm trong kho từ", text: $searchText)
+                        .textFieldStyle(.plain)
+                        .font(WarmEditorialTheme.bodyFont(size: 14))
+                    if !searchText.isEmpty {
+                        Button { searchText = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(WarmEditorialTheme.muted)
+                            .accessibilityLabel("Xóa từ khóa")
+                    }
                 }
+                .padding(.horizontal, 14)
+                .frame(height: 38)
+                .background(WarmEditorialTheme.sunk, in: Capsule())
+
+                Button {
+                    session.isAddWritingSheetPresented = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 12, weight: .bold))
+                        Text("Writing")
+                            .font(WarmEditorialTheme.bodyFont(size: 12.5, weight: .semibold))
+                    }
+                    .foregroundStyle(WarmEditorialTheme.ink)
+                    .padding(.horizontal, 11)
+                    .frame(height: 38)
+                    .background(WarmEditorialTheme.sunk, in: Capsule())
+                }
+                .buttonStyle(PressableStyle())
+                .help("Thêm câu hay / khung câu Writing")
             }
-            .padding(.horizontal, 14)
-            .frame(height: 38)
-            .background(WarmEditorialTheme.sunk, in: Capsule())
             .padding(.horizontal, 14)
 
             HStack(spacing: 4) {
-                filterButton("Tất cả", isOn: !showsDueOnly) { showsDueOnly = false }
+                filterButton("Tất cả", isOn: selectedTypeFilter == nil) { selectedTypeFilter = nil }
+                filterButton("Từ vựng", isOn: selectedTypeFilter == .vocab) { selectedTypeFilter = .vocab }
+                filterButton("Writing", isOn: selectedTypeFilter == .frame) { selectedTypeFilter = .frame }
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+
+            HStack(spacing: 4) {
+                filterButton("Mọi hạn", isOn: !showsDueOnly) { showsDueOnly = false }
                 filterButton("Đến hạn", isOn: showsDueOnly) { showsDueOnly = true }
                 Spacer()
                 Picker("Tag", selection: $selectedTag) {
@@ -200,8 +232,12 @@ struct LibraryView: View {
                 .foregroundStyle(WarmEditorialTheme.muted)
                 .multilineTextAlignment(.center)
                 .padding(.bottom, 16)
-            Button("Tra từ đầu tiên") { session.selectedTab = .lookup }
-                .buttonStyle(PillButtonStyle(fill: WarmEditorialTheme.ink))
+            HStack(spacing: 10) {
+                Button("Tra từ đầu tiên") { session.selectedTab = .lookup }
+                    .buttonStyle(PillButtonStyle(fill: WarmEditorialTheme.ink))
+                Button("Thêm khung Writing") { session.isAddWritingSheetPresented = true }
+                    .buttonStyle(PillButtonStyle(fill: nil))
+            }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -224,6 +260,7 @@ struct LibraryView: View {
     private func filtered(_ stateByID: [String: FsrsStateEntity]) -> [CardEntity] {
         let needle = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return cards.filter { card in
+            if let selectedTypeFilter, card.kind != selectedTypeFilter { return false }
             if showsDueOnly, !DueStatus(stateByID[card.id]).isDue { return false }
             if let selectedTag, !card.tags.contains(where: { $0.caseInsensitiveCompare(selectedTag) == .orderedSame }) {
                 return false
@@ -266,28 +303,45 @@ private struct LibraryRow: View {
 
     var body: some View {
         let level = RegisterLevel(level: card.registerLevel)
+        let isFrame = card.kind == .frame
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 11) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: isFrame ? .top : .center, spacing: 11) {
                     LevelDot(level: level)
+                        .padding(.top, isFrame ? 5 : 0)
                     Text(card.term)
-                        .font(WarmEditorialTheme.englishFont(size: 16.5, weight: .semibold))
+                        .font(WarmEditorialTheme.englishFont(size: isFrame ? 14 : 16.5, weight: .semibold))
                         .foregroundStyle(WarmEditorialTheme.ink)
-                        .lineLimit(1)
+                        .lineLimit(isFrame ? 2 : 1)
                     Spacer(minLength: 6)
                     Text(due.label)
                         .font(WarmEditorialTheme.bodyFont(size: 12, weight: due.isDue ? .semibold : .regular))
                         .foregroundStyle(due.isDue ? WarmEditorialTheme.accent : WarmEditorialTheme.muted)
                         .fixedSize()
                 }
-                (
-                    Text(level?.label ?? card.register)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(level == nil ? WarmEditorialTheme.muted : WarmEditorialTheme.levelColor(level))
-                    + Text("  \(card.nuanceVi)").foregroundStyle(WarmEditorialTheme.muted)
-                )
-                .font(WarmEditorialTheme.bodyFont(size: 13))
-                .lineLimit(1)
+                HStack(spacing: 6) {
+                    if isFrame {
+                        Text("Writing")
+                            .font(WarmEditorialTheme.bodyFont(size: 10.5, weight: .bold))
+                            .foregroundStyle(WarmEditorialTheme.levelColor(level))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(WarmEditorialTheme.levelColor(level).opacity(0.14), in: Capsule())
+                        Text(card.cueVi)
+                            .font(WarmEditorialTheme.bodyFont(size: 12.5))
+                            .foregroundStyle(WarmEditorialTheme.muted)
+                            .lineLimit(1)
+                    } else {
+                        (
+                            Text(level?.label ?? card.register)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(level == nil ? WarmEditorialTheme.muted : WarmEditorialTheme.levelColor(level))
+                            + Text("  \(card.nuanceVi)").foregroundStyle(WarmEditorialTheme.muted)
+                        )
+                        .font(WarmEditorialTheme.bodyFont(size: 13))
+                        .lineLimit(1)
+                    }
+                }
                 .padding(.leading, 20)
             }
             .padding(.horizontal, 13)

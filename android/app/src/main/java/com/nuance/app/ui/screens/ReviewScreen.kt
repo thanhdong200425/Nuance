@@ -129,12 +129,15 @@ fun ReviewScreen(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     onUnmuteAudioForSession: () -> Unit = {},
+    onRevealBlindFrameHint: () -> Unit = {},
+    onPracticeAllFrames: () -> Unit = {},
+    onOpenAddWriting: () -> Unit = {},
 ) {
     val haptics = rememberNuanceHaptics()
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val hasLearnOutcome = state.mode == ReviewTabMode.LEARN && state.learn.outcome != null
-    val isOverrideExpanded = state.mode == ReviewTabMode.LEARN && state.learn.outcome?.isOverrideExpanded == true
+    val hasLearnOutcome = state.mode.isLearnFlow && state.learn.outcome != null
+    val isOverrideExpanded = state.mode.isLearnFlow && state.learn.outcome?.isOverrideExpanded == true
     val learnCardScrollKey = Triple(
         state.learn.phase,
         state.learn.currentIndex,
@@ -142,7 +145,7 @@ fun ReviewScreen(
     )
 
     LaunchedEffect(learnCardScrollKey) {
-        if (state.mode == ReviewTabMode.LEARN) {
+        if (state.mode.isLearnFlow) {
             listState.scrollToItem(0)
         }
     }
@@ -207,11 +210,19 @@ fun ReviewScreen(
                                 containerColor = MaterialTheme.colorScheme.surface,
                             ) {
                                 ModeMenuItem(
-                                    label = "Learn · Thích ứng",
+                                    label = "Learn · Từ vựng",
                                     selected = state.mode == ReviewTabMode.LEARN,
                                     onClick = {
                                         menuExpanded = false
                                         onModeChange(ReviewTabMode.LEARN)
+                                    },
+                                )
+                                ModeMenuItem(
+                                    label = "Writing · Khung câu",
+                                    selected = state.mode == ReviewTabMode.WRITING,
+                                    onClick = {
+                                        menuExpanded = false
+                                        onModeChange(ReviewTabMode.WRITING)
                                     },
                                 )
                                 ModeMenuItem(
@@ -262,30 +273,46 @@ fun ReviewScreen(
             }
         }
 
-        if (state.mode != ReviewTabMode.LEARN) {
-            item(key = "non_learn_chip") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+        item(key = "track_switcher") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                    Row(
+                        modifier = Modifier.padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
-                            text = if (state.mode == ReviewTabMode.FLASHCARD) {
-                                "Chế độ Flashcard"
-                            } else {
-                                "Chế độ Apply"
-                            },
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold,
+                        ReviewTrackPill(
+                            label = "Từ vựng",
+                            count = state.vocabDueCount,
+                            selected = !state.mode.isWritingTrack,
+                            onClick = { onModeChange(ReviewTabMode.LEARN) },
+                        )
+                        ReviewTrackPill(
+                            label = "Writing",
+                            count = state.writingDueCount,
+                            selected = state.mode.isWritingTrack,
+                            onClick = { onModeChange(ReviewTabMode.WRITING) },
                         )
                     }
-                    TextButton(onClick = { onModeChange(ReviewTabMode.LEARN) }) {
+                }
+                if (state.mode == ReviewTabMode.WRITING) {
+                    TextButton(
+                        onClick = onOpenAddWriting,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text("+ Thêm khung", style = MaterialTheme.typography.labelLarge)
+                    }
+                } else if (state.mode == ReviewTabMode.FLASHCARD || state.mode == ReviewTabMode.APPLY) {
+                    TextButton(
+                        onClick = { onModeChange(ReviewTabMode.LEARN) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
                         Text("Về Learn", style = MaterialTheme.typography.labelLarge)
                     }
                 }
@@ -294,13 +321,17 @@ fun ReviewScreen(
 
         item(key = "review_body") {
             when (state.mode) {
-                ReviewTabMode.LEARN -> LearnModeSection(
+                ReviewTabMode.LEARN, ReviewTabMode.WRITING -> LearnModeSection(
+                    isWritingTrack = state.mode.isWritingTrack,
+                    writingTotalCount = state.writingTotalCount,
                     learn = state.learn,
                     hasDueCards = state.dueCount > 0,
                     reviewedToday = state.reviewedToday,
                     dailyCap = state.dailyCap,
                     audioState = audioState,
                     onStartLearnSession = onStartLearnSession,
+                    onPracticeAllFrames = onPracticeAllFrames,
+                    onOpenAddWriting = onOpenAddWriting,
                     onSwitchToFlashcard = { onModeChange(ReviewTabMode.FLASHCARD) },
                     onSelectListenOption = onSelectListenOption,
                     onTypedAnswerChange = onLearnTypedAnswerChange,
@@ -311,6 +342,7 @@ fun ReviewScreen(
                     onEvaluateApply = onEvaluateLearnApply,
                     onMuteAudio = onMuteAudioForSession,
                     onUnmuteAudio = onUnmuteAudioForSession,
+                    onRevealBlindFrameHint = onRevealBlindFrameHint,
                     onToggleOverride = onToggleLearnOverride,
                     onOverrideRating = onOverrideLearnRating,
                     onAdvance = onAdvanceLearnCard,
@@ -400,13 +432,56 @@ private fun ModeMenuItem(
 }
 
 @Composable
+private fun ReviewTrackPill(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (count > 0) {
+                Text(
+                    text = count.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.background.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LearnModeSection(
+    isWritingTrack: Boolean,
+    writingTotalCount: Int,
     learn: LearnSessionUiState,
     hasDueCards: Boolean,
     reviewedToday: Int,
     dailyCap: Int,
     audioState: AudioPlaybackState,
     onStartLearnSession: (Boolean) -> Unit,
+    onPracticeAllFrames: () -> Unit,
+    onOpenAddWriting: () -> Unit,
     onSwitchToFlashcard: () -> Unit,
     onSelectListenOption: (String) -> Unit,
     onTypedAnswerChange: (String) -> Unit,
@@ -417,6 +492,7 @@ private fun LearnModeSection(
     onEvaluateApply: () -> Unit,
     onMuteAudio: () -> Unit,
     onUnmuteAudio: () -> Unit,
+    onRevealBlindFrameHint: () -> Unit,
     onToggleOverride: () -> Unit,
     onOverrideRating: (Int) -> Unit,
     onAdvance: () -> Unit,
@@ -433,11 +509,20 @@ private fun LearnModeSection(
         when (phase) {
             LearnPhase.IDLE -> {
                 if (!hasDueCards) {
-                    ReviewEmptyCard(
-                        reviewedToday = reviewedToday,
-                        dailyCap = dailyCap,
-                        onGoToLookup = onGoToLookup,
-                    )
+                    if (isWritingTrack) {
+                        WritingEmptyCard(
+                            hasSavedFrames = writingTotalCount > 0,
+                            totalCount = writingTotalCount,
+                            onAddWriting = onOpenAddWriting,
+                            onPracticeAll = onPracticeAllFrames,
+                        )
+                    } else {
+                        ReviewEmptyCard(
+                            reviewedToday = reviewedToday,
+                            dailyCap = dailyCap,
+                            onGoToLookup = onGoToLookup,
+                        )
+                    }
                 } else {
                     EditorialCard(contentPadding = PaddingValues(22.dp)) {
                         Column(
@@ -445,12 +530,16 @@ private fun LearnModeSection(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = "Phiên Learn 5 thẻ",
+                                text = if (isWritingTrack) "Phiên Writing · Khung câu" else "Phiên Learn 5 thẻ",
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "AI sinh câu ngữ cảnh mới hoàn toàn theo bậc thành thạo của từng từ (Thụ động → Gợi nhớ → Chủ động).",
+                                text = if (isWritingTrack) {
+                                    "AI tạo đề số liệu / ý tưởng mới để bạn luyện khung câu xương sống theo 3 bậc (Điền khớp → Có khung → Ẩn khung)."
+                                } else {
+                                    "AI sinh câu ngữ cảnh mới hoàn toàn theo bậc thành thạo của từng từ (Thụ động → Gợi nhớ → Chủ động)."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -468,13 +557,18 @@ private fun LearnModeSection(
                                     modifier = Modifier.size(17.dp),
                                 )
                                 Spacer(modifier = Modifier.size(8.dp))
-                                Text("Bắt đầu phiên Learn", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    if (isWritingTrack) "Bắt đầu luyện Writing" else "Bắt đầu phiên Learn",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
                             }
-                            TextButton(
-                                onClick = onSwitchToFlashcard,
-                                modifier = Modifier.align(Alignment.CenterHorizontally),
-                            ) {
-                                Text("Ôn Flashcard nhanh")
+                            if (!isWritingTrack) {
+                                TextButton(
+                                    onClick = onSwitchToFlashcard,
+                                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                                ) {
+                                    Text("Ôn Flashcard nhanh")
+                                }
                             }
                         }
                     }
@@ -493,17 +587,23 @@ private fun LearnModeSection(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Đang tạo phiên 5 câu ngữ cảnh mới…",
+                        text = if (isWritingTrack) "Đang tạo đề Writing mới…" else "Đang tạo phiên 5 câu ngữ cảnh mới…",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = "AI đang soạn tình huống tự nhiên và chuẩn bị audio nghe.",
+                        text = if (isWritingTrack) {
+                            "AI đang sinh số liệu và tình huống Writing bám sát khung câu của bạn."
+                        } else {
+                            "AI đang soạn tình huống tự nhiên và chuẩn bị audio nghe."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = onSwitchToFlashcard) {
-                        Text("Ôn Flashcard nhanh")
+                    if (!isWritingTrack) {
+                        TextButton(onClick = onSwitchToFlashcard) {
+                            Text("Ôn Flashcard nhanh")
+                        }
                     }
                 }
             }
@@ -574,6 +674,7 @@ private fun LearnModeSection(
                         onEvaluateApply = onEvaluateApply,
                         onMuteAudio = onMuteAudio,
                         onUnmuteAudio = onUnmuteAudio,
+                        onRevealBlindFrameHint = onRevealBlindFrameHint,
                         onToggleOverride = onToggleOverride,
                         onOverrideRating = onOverrideRating,
                         onAdvance = onAdvance,
@@ -583,10 +684,82 @@ private fun LearnModeSection(
             }
 
             LearnPhase.SUMMARY -> LearnSummaryCard(
+                isWritingTrack = isWritingTrack,
                 learn = learn,
                 onContinueNextBatch = { onStartLearnSession(true) },
+                onPracticeAllFrames = onPracticeAllFrames,
+                onOpenAddWriting = onOpenAddWriting,
                 onGoToLookup = onGoToLookup,
             )
+        }
+    }
+}
+
+@Composable
+private fun WritingEmptyCard(
+    hasSavedFrames: Boolean,
+    totalCount: Int,
+    onAddWriting: () -> Unit,
+    onPracticeAll: () -> Unit,
+) {
+    EditorialCard(contentPadding = PaddingValues(24.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            NuanceIcon(
+                iconRes = if (hasSavedFrames) NuanceIcons.CheckCircle else NuanceIcons.Sparkles,
+                contentDescription = null,
+                modifier = Modifier.size(38.dp),
+                tint = if (hasSavedFrames) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = if (hasSavedFrames) "Xong khung Writing hôm nay" else "Chưa có khung câu Writing nào",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = if (hasSavedFrames) {
+                    "Bạn đang có $totalCount khung câu đã lưu. Muốn luyện thêm ngay trước khi viết?"
+                } else {
+                    "Dán 1 câu mẫu hay hoặc cả danh sách khung câu để AI tự tách và tạo bài luyện phản xạ Writing."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (hasSavedFrames) {
+                Button(
+                    onClick = onPracticeAll,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                ) {
+                    Text("Luyện thêm khung câu", style = MaterialTheme.typography.titleSmall)
+                }
+                OutlinedButton(
+                    onClick = onAddWriting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("Thêm khung câu")
+                }
+            } else {
+                Button(
+                    onClick = onAddWriting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                ) {
+                    Text("Thêm khung câu Writing", style = MaterialTheme.typography.titleSmall)
+                }
+            }
         }
     }
 }
@@ -606,6 +779,7 @@ private fun LearnExerciseCard(
     onEvaluateApply: () -> Unit,
     onMuteAudio: () -> Unit,
     onUnmuteAudio: () -> Unit,
+    onRevealBlindFrameHint: () -> Unit,
     onToggleOverride: () -> Unit,
     onOverrideRating: (Int) -> Unit,
     onAdvance: () -> Unit,
@@ -721,6 +895,7 @@ private fun LearnExerciseCard(
                 LearnExerciseType.GUIDED_CLOZE,
                 LearnExerciseType.TYPING_CLOZE,
                 LearnExerciseType.LISTEN_TYPE,
+                LearnExerciseType.FRAME_CLOZE,
                 -> TypingExerciseBody(
                     entry = entry,
                     accent = learn.accent,
@@ -749,6 +924,23 @@ private fun LearnExerciseCard(
                     applyError = learn.applyError,
                     outcome = outcome,
                     onPlayLearnAudio = onPlayLearnAudio,
+                    onApplySentenceChange = onApplySentenceChange,
+                    onEvaluateApply = onEvaluateApply,
+                )
+
+                LearnExerciseType.GUIDED_FRAME_APPLY,
+                LearnExerciseType.BLIND_FRAME_APPLY,
+                -> WritingFrameApplyBody(
+                    entry = entry,
+                    accent = learn.accent,
+                    audioState = audioState,
+                    frameHintRevealed = learn.frameHintRevealed,
+                    applySentence = learn.applySentence,
+                    isEvaluating = learn.isEvaluatingApply,
+                    applyError = learn.applyError,
+                    outcome = outcome,
+                    onPlayLearnAudio = onPlayLearnAudio,
+                    onRevealFrameHint = onRevealBlindFrameHint,
                     onApplySentenceChange = onApplySentenceChange,
                     onEvaluateApply = onEvaluateApply,
                 )
@@ -790,7 +982,7 @@ private fun LearnExerciseCard(
                         }
                     }
 
-                    if (entry.effectiveType != LearnExerciseType.CONTEXTUAL_APPLY) {
+                    if (!entry.effectiveType.isApply) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = if (resolved.isCorrect) "Chính xác · ${card.term}" else "Đáp án: ${entry.item.expectedAnswer}",
@@ -1032,7 +1224,7 @@ private fun TypingExerciseBody(
             } else {
                 entry.item.contextPromptVi
             },
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(lineHeight = 26.sp),
             color = MaterialTheme.colorScheme.onSurface,
         )
 
@@ -1057,7 +1249,7 @@ private fun TypingExerciseBody(
             Text(
                 text = entry.item.blankedSentenceEn,
                 modifier = Modifier.padding(14.dp),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
                 color = MaterialTheme.colorScheme.onSurface,
                 fontStyle = FontStyle.Italic,
             )
@@ -1289,6 +1481,175 @@ private fun ContextualApplyBody(
 }
 
 @Composable
+private fun WritingFrameApplyBody(
+    entry: LearnQueueEntry,
+    accent: Accent,
+    audioState: AudioPlaybackState,
+    frameHintRevealed: Boolean,
+    applySentence: String,
+    isEvaluating: Boolean,
+    applyError: String?,
+    outcome: LearnAnswerOutcome?,
+    onPlayLearnAudio: (String, String?) -> Unit,
+    onRevealFrameHint: () -> Unit,
+    onApplySentenceChange: (String) -> Unit,
+    onEvaluateApply: () -> Unit,
+) {
+    val card = entry.card.card
+    val isBlind = entry.effectiveType == LearnExerciseType.BLIND_FRAME_APPLY
+    val showSkeleton = !isBlind || frameHintRevealed || outcome != null
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = if (isBlind) "PHẢN XẠ PHÒNG THI · ẨN KHUNG" else "VIẾT THEO KHUNG GỢI Ý",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isBlind) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            )
+            if (card.cueVi.isNotBlank()) {
+                Text(
+                    text = "Mục tiêu: ${card.cueVi}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = entry.item.contextPromptVi,
+                style = MaterialTheme.typography.titleMedium.copy(lineHeight = 26.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+
+        if (showSkeleton) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "KHUNG CÂU XƯƠNG SỐNG",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = card.term,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (card.nuanceVi.isNotBlank()) {
+                        Text(
+                            text = card.nuanceVi,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        } else {
+            OutlinedButton(
+                onClick = onRevealFrameHint,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                NuanceIcon(
+                    iconRes = NuanceIcons.Eye,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(
+                    text = "Hé lộ khung câu (giới hạn mức Khó)",
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+
+        if (outcome == null) {
+            OutlinedTextField(
+                value = applySentence,
+                onValueChange = onApplySentenceChange,
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3,
+                maxLines = 6,
+                placeholder = {
+                    Text(
+                        text = "Viết 1 câu tiếng Anh học thuật hoàn chỉnh theo dữ liệu trên…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    )
+                },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.background,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                ),
+            )
+
+            if (!applyError.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Text(
+                        text = applyError,
+                        modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+
+            Button(
+                onClick = onEvaluateApply,
+                enabled = applySentence.isNotBlank() && !isEvaluating,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+            ) {
+                if (isEvaluating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("Đang chấm câu…")
+                } else {
+                    NuanceIcon(
+                        iconRes = NuanceIcons.Sparkles,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("Chấm Writing với AI")
+                }
+            }
+        } else if (outcome.applyFeedback != null) {
+            ApplyFeedbackBody(
+                feedback = outcome.applyFeedback,
+                preferredAccent = accent,
+                audioState = audioState,
+                onPlayAudio = { text, _ -> onPlayLearnAudio(text, null) },
+                showRecommendedRating = ENABLE_LEARN_FSRS_OVERRIDE,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ListeningAudioRow(
     accent: Accent,
     audioText: String,
@@ -1388,7 +1749,11 @@ private fun AutoGradeBar(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = gradeLabel,
+                        text = if (outcome.usedFramePeek) {
+                            "$gradeLabel (xem khung)"
+                        } else {
+                            gradeLabel
+                        },
                         style = MaterialTheme.typography.labelLarge,
                         color = badgeColor,
                         fontWeight = FontWeight.SemiBold,
@@ -1429,8 +1794,11 @@ private fun AutoGradeBar(
 
 @Composable
 private fun LearnSummaryCard(
+    isWritingTrack: Boolean,
     learn: LearnSessionUiState,
     onContinueNextBatch: () -> Unit,
+    onPracticeAllFrames: () -> Unit,
+    onOpenAddWriting: () -> Unit,
     onGoToLookup: () -> Unit,
 ) {
     val total = learn.totalInitialCards.coerceAtLeast(1)
@@ -1511,6 +1879,26 @@ private fun LearnSummaryCard(
                         text = "Học tiếp ${learn.nextBatchCount.coerceAtLeast(1)} thẻ nữa",
                         style = MaterialTheme.typography.titleMedium,
                     )
+                }
+            } else if (isWritingTrack) {
+                Button(
+                    onClick = onPracticeAllFrames,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                ) {
+                    Text("Luyện thêm khung câu", style = MaterialTheme.typography.titleMedium)
+                }
+                OutlinedButton(
+                    onClick = onOpenAddWriting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("Thêm khung câu")
                 }
             } else {
                 Button(
@@ -2130,6 +2518,9 @@ private fun exerciseBadgeLabel(type: LearnExerciseType): String = when (type) {
     LearnExerciseType.TYPING_CLOZE -> "TỰ GÕ NGỮ CẢNH"
     LearnExerciseType.LISTEN_TYPE -> "NGHE CHÉP"
     LearnExerciseType.CONTEXTUAL_APPLY -> "TỰ ĐẶT CÂU"
+    LearnExerciseType.FRAME_CLOZE -> "ĐIỀN KHỚP KHUNG"
+    LearnExerciseType.GUIDED_FRAME_APPLY -> "VIẾT THEO KHUNG"
+    LearnExerciseType.BLIND_FRAME_APPLY -> "PHẢN XẠ WRITING"
 }
 
 private fun ratingLabel(rating: Int): String = when (rating) {

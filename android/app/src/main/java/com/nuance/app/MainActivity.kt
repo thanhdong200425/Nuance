@@ -41,6 +41,7 @@ import com.nuance.app.data.model.ThemeMode
 import com.nuance.app.ui.NuanceViewModel
 import com.nuance.app.ui.components.NuanceTabHost
 import com.nuance.app.ui.components.NuanceTabScaffold
+import com.nuance.app.ui.screens.AddWritingFrameSheet
 import com.nuance.app.ui.screens.LookupScreen
 import com.nuance.app.ui.screens.ReviewScreen
 import com.nuance.app.ui.screens.SettingsScreen
@@ -180,6 +181,7 @@ private fun NuanceRootShell(
 ) {
     val selectedTab by viewModel.selectedTab.collectAsState()
     val dueCount by viewModel.dueCount.collectAsState()
+    val addWritingState by viewModel.addWritingState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val lookupListState = rememberLazyListState()
@@ -241,6 +243,18 @@ private fun NuanceRootShell(
             content = tabContent,
         )
     }
+
+    AddWritingFrameSheet(
+        state = addWritingState,
+        onDismiss = viewModel::closeAddWritingSheet,
+        onInputChange = viewModel::updateAddWritingInput,
+        onContextHintChange = viewModel::updateAddWritingContextHint,
+        onExtract = viewModel::extractWritingFrames,
+        onToggleDraftSelection = viewModel::toggleExtractedFrameSelection,
+        onUpdateDraft = viewModel::updateExtractedFrame,
+        onSaveSelected = viewModel::saveSelectedWritingFrames,
+        onSaveManual = viewModel::saveManualWritingFrame,
+    )
 }
 
 @Composable
@@ -298,6 +312,9 @@ private fun ReviewTabRoute(
         onEvaluateLearnApply = viewModel::evaluateLearnApply,
         onMuteAudioForSession = viewModel::muteAudioForLearnSession,
         onUnmuteAudioForSession = viewModel::unmuteAudioForLearnSession,
+        onRevealBlindFrameHint = viewModel::revealBlindFrameHint,
+        onPracticeAllFrames = { viewModel.startLearnSession(forceReload = true, practiceAllFrames = true) },
+        onOpenAddWriting = viewModel::openAddWritingSheet,
         onToggleLearnOverride = viewModel::toggleLearnOverrideExpanded,
         onOverrideLearnRating = viewModel::overrideLearnRating,
         onAdvanceLearnCard = viewModel::advanceLearnCard,
@@ -335,6 +352,8 @@ private fun VaultTabRoute(
         onPracticeApply = viewModel::practiceCardInApply,
         onDeleteCard = viewModel::deleteCard,
         listState = listState,
+        onSelectCardType = viewModel::selectVaultCardType,
+        onOpenAddWriting = viewModel::openAddWritingSheet,
     )
 }
 

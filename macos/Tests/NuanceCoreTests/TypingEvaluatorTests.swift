@@ -65,12 +65,19 @@ struct TypingEvaluatorTests {
         #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 8.4, aiRecommendedRating: .hard) == .good)
         #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 4.5, aiRecommendedRating: .good) == .again)
         #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: nil, aiRecommendedRating: .hard) == .hard)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .frameCloze, isCorrect: true, hintsUsed: 0) == .easy)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .blindFrameApply, applyScore: 9.5, usedFramePeek: true) == .hard)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .blindFrameApply, applyScore: 4.0, usedFramePeek: true) == .again)
     }
 
     @Test func retryAndMuteMappersReturnExpectedTypes() {
         #expect(TypingEvaluator.toRetryExerciseType(.contextualApply) == .typingCloze)
         #expect(TypingEvaluator.toRetryExerciseType(.typingCloze) == .guidedCloze)
+        #expect(TypingEvaluator.toRetryExerciseType(.blindFrameApply) == .guidedFrameApply)
+        #expect(TypingEvaluator.toRetryExerciseType(.guidedFrameApply) == .frameCloze)
+        #expect(TypingEvaluator.toRetryExerciseType(.frameCloze) == .frameCloze)
         #expect(TypingEvaluator.toMutedExerciseType(.listenChoice) == .guidedCloze)
         #expect(TypingEvaluator.toMutedExerciseType(.listenType) == .typingCloze)
+        #expect(TypingEvaluator.toMutedExerciseType(.frameCloze) == .frameCloze)
     }
 }

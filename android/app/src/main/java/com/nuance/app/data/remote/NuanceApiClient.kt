@@ -2,6 +2,8 @@ package com.nuance.app.data.remote
 
 import com.nuance.app.data.model.ApplyEvaluateRequest
 import com.nuance.app.data.model.ApplyEvaluateResponse
+import com.nuance.app.data.model.FrameExtractRequest
+import com.nuance.app.data.model.FrameExtractResponse
 import com.nuance.app.data.model.HealthResponse
 import com.nuance.app.data.model.LearnSessionRequest
 import com.nuance.app.data.model.LearnSessionResponse
@@ -74,6 +76,16 @@ class NuanceApiClient(
         request: LearnSessionRequest,
     ): LearnSessionResponse = postJson(
         url = normalizeBaseUrl(baseUrl) + "/v1/learn/session",
+        token = requireToken(token),
+        payload = json.encodeToString(request),
+    )
+
+    suspend fun extractFrames(
+        baseUrl: String,
+        token: String,
+        request: FrameExtractRequest,
+    ): FrameExtractResponse = postJson(
+        url = normalizeBaseUrl(baseUrl) + "/v1/frames/extract",
         token = requireToken(token),
         payload = json.encodeToString(request),
     )

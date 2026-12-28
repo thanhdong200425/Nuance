@@ -13,10 +13,14 @@ enum LookupPhase: Equatable {
 
 enum ReviewPracticeMode: String, CaseIterable, Identifiable, Sendable {
     case learn
+    case writing
     case flashcard
     case apply
 
     var id: String { rawValue }
+
+    var isWritingTrack: Bool { self == .writing }
+    var isLearnFlow: Bool { self == .learn || self == .writing }
 }
 
 enum LearnPhase: Equatable, Sendable {
@@ -31,6 +35,8 @@ struct LearnQueueEntry: Equatable, Sendable, Identifiable {
     let id: String
     let cardId: String
     let term: String
+    let cardType: CardType
+    let cueVi: String
     let ipa: String
     let partOfSpeech: String
     let register: String
@@ -46,6 +52,8 @@ struct LearnQueueEntry: Equatable, Sendable, Identifiable {
         id: String = UUID().uuidString,
         cardId: String,
         term: String,
+        cardType: CardType = .vocab,
+        cueVi: String = "",
         ipa: String,
         partOfSpeech: String,
         register: String,
@@ -60,6 +68,8 @@ struct LearnQueueEntry: Equatable, Sendable, Identifiable {
         self.id = id
         self.cardId = cardId
         self.term = term
+        self.cardType = cardType
+        self.cueVi = cueVi
         self.ipa = ipa
         self.partOfSpeech = partOfSpeech
         self.register = register
@@ -82,6 +92,7 @@ struct LearnAnswerOutcome: Equatable, Sendable {
     let nextIntervalLabel: String
     let transition: MasteryTransition?
     let isRetry: Bool
+    let usedFramePeek: Bool
 }
 
 struct PromotedWordSummary: Equatable, Sendable, Identifiable {
@@ -107,6 +118,7 @@ struct LearnSessionState: Equatable, Sendable {
     var isEvaluatingApply: Bool = false
     var applyError: String?
     var commitError: String? = nil
+    var frameHintRevealed: Bool = false
     var outcome: LearnAnswerOutcome?
     var promotedWords: [PromotedWordSummary] = []
 
@@ -141,12 +153,24 @@ final class AppSession {
     var learnState = LearnSessionState()
     var applyTargetCardId: String?
     private var applyReturnMode: ReviewPracticeMode?
+    var isAddWritingSheetPresented = false
     var reviewQueue: [ReviewQueueCard] = []
+    private(set) var vocabReviewQueue: [ReviewQueueCard] = []
+    private(set) var writingReviewQueue: [ReviewQueueCard] = []
     private(set) var nextLearnBatch: [ReviewQueueCard] = []
+    private(set) var vocabNextLearnBatch: [ReviewQueueCard] = []
+    private(set) var writingNextLearnBatch: [ReviewQueueCard] = []
+    private(set) var writingTotalCardCount = 0
     var remainingSlots = DailyReviewQueue.defaultDailyCap
     var reviewedTodayCount = 0
+    private(set) var vocabReviewedTodayCount = 0
+    private(set) var writingReviewedTodayCount = 0
     var onHotkeyChanged: ((HotkeyBinding) -> Void)?
     var onDismissFloatingPanel: (() -> Void)?
+
+    var totalDueBadgeCount: Int {
+        vocabReviewQueue.count + writingReviewQueue.count
+    }
 
     let container: ModelContainer
     let audio = AudioPlaybackService()
@@ -284,6 +308,39 @@ final class AppSession {
         }
     }
 
+    func extractWritingFrames(input: String, contextHint: String?) async throws -> [ExtractedFrame] {
+        let trimmedInput = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedHint = contextHint?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let response = try await apiClient.extractFrames(
+            FrameExtractRequest(
+                input: trimmedInput,
+                contextHint: (trimmedHint?.isEmpty == false) ? trimmedHint : nil
+            )
+        )
+        return response.frames
+    }
+
+    @discardableResult
+    func saveWritingFrames(_ frames: [ExtractedFrame], sourceQuery: String?) -> Int {
+        var savedCount = 0
+        for frame in frames {
+            let trimmed = frame.frame.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            do {
+                _ = try LibraryStore.saveFrame(frame, sourceQuery: sourceQuery, context: context)
+                savedCount += 1
+            } catch {
+                syncMessage = error.localizedDescription
+            }
+        }
+        if savedCount > 0 {
+            refreshReviewQueue()
+            Task { await refreshReminder() }
+            Task { await syncIfPossible() }
+        }
+        return savedCount
+    }
+
     func deleteCard(_ card: CardEntity) {
         do {
             try LibraryStore.softDelete(card, context: context)
@@ -344,7 +401,7 @@ final class AppSession {
 
     func onReviewTabAppear() {
         refreshReviewQueue()
-        guard reviewMode == .learn else { return }
+        guard reviewMode.isLearnFlow else { return }
         switch learnState.phase {
         case .idle:
             if !autoLearnAttemptedForCurrentVisit && !reviewQueue.isEmpty {
@@ -368,7 +425,11 @@ final class AppSession {
 
     func setReviewMode(_ mode: ReviewPracticeMode) {
         audio.stop()
-        if mode != .learn && learnState.phase == .loading {
+        let previousTrackIsWriting = reviewMode.isWritingTrack
+        let nextTrackIsWriting = mode.isWritingTrack
+        let switchedTrack = previousTrackIsWriting != nextTrackIsWriting
+
+        if (!mode.isLearnFlow || switchedTrack) && learnState.phase == .loading {
             cancelInFlightLearnLoad()
         }
         if mode != .apply {
@@ -376,8 +437,20 @@ final class AppSession {
             applyReturnMode = nil
         }
         reviewMode = mode
-        if mode == .learn {
-            refreshReviewQueue()
+        if switchedTrack {
+            learnSessionGeneration += 1
+            learnLoadTask?.cancel()
+            learnLoadTask = nil
+            isLearnRequestInFlight = false
+            isCommittingLearnOutcome = false
+            learnState = LearnSessionState(
+                phase: .idle,
+                accent: settings.preferredAccent,
+                audioMutedForSession: learnState.audioMutedForSession
+            )
+        }
+        refreshReviewQueue()
+        if mode.isLearnFlow {
             switch learnState.phase {
             case .idle:
                 if !reviewQueue.isEmpty {
@@ -395,6 +468,11 @@ final class AppSession {
         }
     }
 
+    func revealBlindFrameHint() {
+        guard learnState.outcome == nil else { return }
+        learnState.frameHintRevealed = true
+    }
+
     private func cancelInFlightLearnLoad() {
         learnSessionGeneration += 1
         learnLoadTask?.cancel()
@@ -405,14 +483,15 @@ final class AppSession {
         }
     }
 
-    func startLearnSession(forceReload: Bool = false) {
+    func startLearnSession(forceReload: Bool = false, practiceAllFrames: Bool = false) {
         if isLearnRequestInFlight { return }
         if !forceReload && (learnState.phase == .loading || learnState.phase == .active) {
             return
         }
         audio.stop()
 
-        let batchData = fetchNextLearnBatch()
+        let isWriting = reviewMode.isWritingTrack
+        let batchData = fetchNextLearnBatch(isWriting: isWriting, practiceAllFrames: practiceAllFrames)
         guard !batchData.inputs.isEmpty else {
             learnState = LearnSessionState(
                 phase: .idle,
@@ -426,7 +505,7 @@ final class AppSession {
         let requestGen = learnSessionGeneration
         isCommittingLearnOutcome = false
         isLearnRequestInFlight = true
-        let audioEnabled = !learnState.audioMutedForSession
+        let audioEnabled = isWriting ? false : !learnState.audioMutedForSession
         let preferredAccent = settings.preferredAccent
         let request = LearnSessionRequest(
             cards: batchData.inputs,
@@ -438,7 +517,7 @@ final class AppSession {
         learnState = LearnSessionState(
             phase: .loading,
             accent: preferredAccent,
-            audioMutedForSession: !audioEnabled
+            audioMutedForSession: isWriting ? learnState.audioMutedForSession : !audioEnabled
         )
 
         learnLoadTask = Task { [weak self] in
@@ -463,6 +542,8 @@ final class AppSession {
                     return LearnQueueEntry(
                         cardId: snap.cardId,
                         term: snap.term,
+                        cardType: snap.cardType,
+                        cueVi: snap.cueVi,
                         ipa: snap.ipa,
                         partOfSpeech: snap.partOfSpeech,
                         register: snap.register,
@@ -506,7 +587,7 @@ final class AppSession {
                         queue: entries,
                         currentIndex: 0,
                         totalInitialCards: entries.count,
-                        audioMutedForSession: !audioEnabled
+                        audioMutedForSession: isWriting ? self.learnState.audioMutedForSession : !audioEnabled
                     )
                     if self.selectedTab == .review,
                        self.reviewMode == .learn,
@@ -524,6 +605,8 @@ final class AppSession {
     private struct LearnCardSnapshot {
         let cardId: String
         let term: String
+        let cardType: CardType
+        let cueVi: String
         let ipa: String
         let partOfSpeech: String
         let register: String
@@ -533,15 +616,29 @@ final class AppSession {
         let stageStreak: Int
     }
 
-    private func fetchNextLearnBatch() -> (inputs: [LearnSessionCardInput], snapshots: [String: LearnCardSnapshot]) {
+    private func fetchNextLearnBatch(
+        isWriting: Bool = false,
+        practiceAllFrames: Bool = false
+    ) -> (inputs: [LearnSessionCardInput], snapshots: [String: LearnCardSnapshot]) {
         refreshReviewQueue()
-        let batchIDs = nextLearnBatch.map(\.id)
-        guard !batchIDs.isEmpty else { return ([], [:]) }
-
         let cards = (try? context.fetch(FetchDescriptor<CardEntity>())) ?? []
         let states = (try? context.fetch(FetchDescriptor<FsrsStateEntity>())) ?? []
         let cardByID = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let stateByID = Dictionary(states.map { ($0.cardId, $0) }, uniquingKeysWith: { first, _ in first })
+
+        var batchIDs = isWriting ? writingNextLearnBatch.map(\.id) : vocabNextLearnBatch.map(\.id)
+        if isWriting && practiceAllFrames && batchIDs.isEmpty {
+            batchIDs = cards
+                .filter { $0.deletedAt == nil && $0.kind == .frame }
+                .sorted { lhs, rhs in
+                    let lDue = stateByID[lhs.id]?.dueAt ?? .distantPast
+                    let rDue = stateByID[rhs.id]?.dueAt ?? .distantPast
+                    return lDue < rDue
+                }
+                .prefix(DailyReviewQueue.learnBatchSize)
+                .map(\.id)
+        }
+        guard !batchIDs.isEmpty else { return ([], [:]) }
 
         var inputs: [LearnSessionCardInput] = []
         var snapshots: [String: LearnCardSnapshot] = [:]
@@ -553,6 +650,7 @@ final class AppSession {
                 LearnSessionCardInput(
                     cardId: card.id,
                     term: card.term,
+                    cardType: card.kind,
                     partOfSpeech: card.partOfSpeech,
                     register: card.register,
                     registerLevel: card.registerLevel,
@@ -566,6 +664,8 @@ final class AppSession {
             snapshots[card.id] = LearnCardSnapshot(
                 cardId: card.id,
                 term: card.term,
+                cardType: card.kind,
+                cueVi: card.cueVi,
                 ipa: card.ipa,
                 partOfSpeech: card.partOfSpeech,
                 register: card.register,
@@ -617,6 +717,7 @@ final class AppSession {
             learnState.isEvaluatingApply = false
             learnState.applyError = nil
             learnState.commitError = nil
+            learnState.frameHintRevealed = false
             learnState.outcome = nil
 
             if learnState.currentIndex >= learnState.queue.count {
@@ -765,6 +866,7 @@ final class AppSession {
         }
 
         do {
+            let usedPeek = learnState.frameHintRevealed && entry.effectiveType == .blindFrameApply
             let response = try await apiClient.evaluateApply(
                 ApplyEvaluateRequest(
                     cardId: entry.cardId,
@@ -773,7 +875,9 @@ final class AppSession {
                     userSentence: sentence,
                     register: entry.register,
                     registerLevel: entry.registerLevel,
-                    nuanceVi: entry.nuanceVi
+                    nuanceVi: entry.nuanceVi,
+                    cardType: entry.cardType,
+                    exerciseType: entry.effectiveType
                 )
             )
             guard learnSessionGeneration == sessionGen,
@@ -782,10 +886,11 @@ final class AppSession {
 
             let parsed = try ApplyFeedbackParser.parse(response: response, userSentence: sentence)
             let rating = TypingEvaluator.autoGrade(
-                exerciseType: .contextualApply,
+                exerciseType: entry.effectiveType,
                 isCorrect: response.score >= 5.0,
                 applyScore: response.score,
-                aiRecommendedRating: parsed.recommendedRating
+                aiRecommendedRating: parsed.recommendedRating,
+                usedFramePeek: usedPeek
             )
             finalizeLearnEntry(
                 entry: entry,
@@ -820,10 +925,11 @@ final class AppSession {
 
         let mode: ReviewMode
         switch entry.effectiveType {
-        case .contextualApply: mode = .apply
+        case .contextualApply, .guidedFrameApply, .blindFrameApply: mode = .apply
         case .listenChoice: mode = .recall
-        case .guidedCloze, .typingCloze, .listenType: mode = .cloze
+        case .guidedCloze, .typingCloze, .listenType, .frameCloze: mode = .cloze
         }
+        let usedFramePeek = learnState.frameHintRevealed && entry.effectiveType == .blindFrameApply
 
         if !entry.isRetry {
             let now = Date()
@@ -850,6 +956,8 @@ final class AppSession {
                     let retryEntry = LearnQueueEntry(
                         cardId: entry.cardId,
                         term: entry.term,
+                        cardType: entry.cardType,
+                        cueVi: entry.cueVi,
                         ipa: entry.ipa,
                         partOfSpeech: entry.partOfSpeech,
                         register: entry.register,
@@ -885,7 +993,8 @@ final class AppSession {
                     rating: rating,
                     nextIntervalLabel: nextIntervalLabel,
                     transition: committed.transition,
-                    isRetry: false
+                    isRetry: false,
+                    usedFramePeek: usedFramePeek
                 )
 
                 refreshReviewQueue()
@@ -901,6 +1010,8 @@ final class AppSession {
                     LearnQueueEntry(
                         cardId: entry.cardId,
                         term: entry.term,
+                        cardType: entry.cardType,
+                        cueVi: entry.cueVi,
                         ipa: entry.ipa,
                         partOfSpeech: entry.partOfSpeech,
                         register: entry.register,
@@ -909,7 +1020,7 @@ final class AppSession {
                         masteryStage: entry.masteryStage,
                         stageStreak: entry.stageStreak,
                         item: entry.item,
-                        effectiveType: .guidedCloze,
+                        effectiveType: entry.cardType == .frame ? .frameCloze : .guidedCloze,
                         isRetry: true
                     )
                 )
@@ -923,7 +1034,8 @@ final class AppSession {
                 rating: rating,
                 nextIntervalLabel: "Đã ghi nhận ở lượt đầu",
                 transition: nil,
-                isRetry: true
+                isRetry: true,
+                usedFramePeek: usedFramePeek
             )
         }
     }
@@ -985,6 +1097,7 @@ final class AppSession {
         learnState.applySentence = ""
         learnState.applyError = nil
         learnState.commitError = nil
+        learnState.frameHintRevealed = false
 
         if nextIndex >= learnState.queue.count {
             learnState.phase = .summary
@@ -1006,7 +1119,14 @@ final class AppSession {
                 uniquingKeysWith: { first, _ in first }
             )
             savedTerms = Set(cards.filter { $0.deletedAt == nil }.map { LibraryStore.termKey($0.term) })
-            let queueCards = cards.compactMap { card -> ReviewQueueCard? in
+
+            let vocabCards = cards.filter { $0.kind == .vocab }
+            let frameCards = cards.filter { $0.kind == .frame }
+            let vocabIDs = Set(vocabCards.map(\.id))
+            let frameIDs = Set(frameCards.map(\.id))
+            writingTotalCardCount = frameCards.filter { $0.deletedAt == nil }.count
+
+            let vocabQueueCards = vocabCards.compactMap { card -> ReviewQueueCard? in
                 guard let state = stateByID[card.id] else { return nil }
                 return ReviewQueueCard(
                     id: card.id,
@@ -1015,19 +1135,56 @@ final class AppSession {
                     deletedAt: card.deletedAt
                 )
             }
-            let selection = DailyReviewQueue.select(
-                cards: queueCards,
-                logs: logs.map { ReviewQueueLog(cardId: $0.cardId, reviewedAt: $0.reviewedAt) },
+            let frameQueueCards = frameCards.compactMap { card -> ReviewQueueCard? in
+                guard let state = stateByID[card.id] else { return nil }
+                return ReviewQueueCard(
+                    id: card.id,
+                    dueAt: state.dueAt,
+                    state: FsrsCardState(rawValue: state.state) ?? .new,
+                    deletedAt: card.deletedAt
+                )
+            }
+
+            let vocabSelection = DailyReviewQueue.select(
+                cards: vocabQueueCards,
+                logs: logs.filter { vocabIDs.contains($0.cardId) }.map { ReviewQueueLog(cardId: $0.cardId, reviewedAt: $0.reviewedAt) },
                 dailyCap: settings.dailyCardCap,
                 now: .now
             )
-            reviewQueue = selection.cards
-            nextLearnBatch = selection.nextLearnBatch
-            remainingSlots = selection.remainingSlots
-            reviewedTodayCount = selection.reviewedTodayCount
+            let writingSelection = DailyReviewQueue.select(
+                cards: frameQueueCards,
+                logs: logs.filter { frameIDs.contains($0.cardId) }.map { ReviewQueueLog(cardId: $0.cardId, reviewedAt: $0.reviewedAt) },
+                dailyCap: settings.dailyCardCap,
+                now: .now
+            )
+
+            vocabReviewQueue = vocabSelection.cards
+            vocabNextLearnBatch = vocabSelection.nextLearnBatch
+            vocabReviewedTodayCount = vocabSelection.reviewedTodayCount
+
+            writingReviewQueue = writingSelection.cards
+            writingNextLearnBatch = writingSelection.nextLearnBatch
+            writingReviewedTodayCount = writingSelection.reviewedTodayCount
+
+            if reviewMode.isWritingTrack {
+                reviewQueue = writingSelection.cards
+                nextLearnBatch = writingSelection.nextLearnBatch
+                remainingSlots = writingSelection.remainingSlots
+                reviewedTodayCount = writingSelection.reviewedTodayCount
+            } else {
+                reviewQueue = vocabSelection.cards
+                nextLearnBatch = vocabSelection.nextLearnBatch
+                remainingSlots = vocabSelection.remainingSlots
+                reviewedTodayCount = vocabSelection.reviewedTodayCount
+            }
         } catch {
             reviewQueue = []
             nextLearnBatch = []
+            vocabReviewQueue = []
+            vocabNextLearnBatch = []
+            writingReviewQueue = []
+            writingNextLearnBatch = []
+            writingTotalCardCount = 0
         }
     }
 
@@ -1165,7 +1322,7 @@ final class AppSession {
             enabled: settings.reminderEnabled,
             hour: settings.reminderHour,
             minute: settings.reminderMinute,
-            dueCount: reviewQueue.count
+            dueCount: totalDueBadgeCount
         )
     }
 

@@ -145,4 +145,30 @@ class MasteryEngineTest {
         assertEquals(MasteryStage.PASSIVE, flashcardGood.newStage)
         assertEquals(1, flashcardGood.newStreak)
     }
+
+    @Test
+    fun blindFrameApplyPromotesPromptedToActiveWhenScoreMeetsThreshold() {
+        val promoted = MasteryEngine.transition(
+            currentStage = MasteryStage.PROMPTED,
+            currentStreak = 1,
+            rating = FsrsScheduler.RATING_GOOD,
+            exerciseType = LearnExerciseType.BLIND_FRAME_APPLY,
+            source = ReviewSource.LEARN,
+            applyScore = 8.5,
+        )
+        assertEquals(MasteryStage.ACTIVE, promoted.newStage)
+        assertEquals(0, promoted.newStreak)
+        assertTrue(promoted.promoted)
+
+        val cappedByPeek = MasteryEngine.transition(
+            currentStage = MasteryStage.PROMPTED,
+            currentStreak = 1,
+            rating = FsrsScheduler.RATING_HARD,
+            exerciseType = LearnExerciseType.BLIND_FRAME_APPLY,
+            source = ReviewSource.LEARN,
+            applyScore = 9.0,
+        )
+        assertEquals(MasteryStage.PROMPTED, cappedByPeek.newStage)
+        assertEquals(1, cappedByPeek.newStreak)
+    }
 }

@@ -27,6 +27,7 @@ enum LibraryStore {
         let now = Date()
         let card = CardEntity(
             term: candidate.term,
+            cardType: CardType.vocab.rawValue,
             ipa: candidate.ipa,
             partOfSpeech: candidate.partOfSpeech,
             register: candidate.register,
@@ -38,6 +39,56 @@ enum LibraryStore {
             cueVi: candidate.cueVi,
             tagsJson: TagNormalizer.encode(candidate.suggestedTags),
             sourceQuery: sourceQuery,
+            createdAt: now,
+            updatedAt: now,
+            needsSync: true
+        )
+        let fsrs = FsrsStateEntity(cardId: card.id, dueAt: now, updatedAt: now, needsSync: true)
+        context.insert(card)
+        context.insert(fsrs)
+        try context.save()
+        return card
+    }
+
+    static func saveFrame(
+        _ frame: ExtractedFrame,
+        sourceQuery: String?,
+        context: ModelContext
+    ) throws -> CardEntity {
+        let trimmedFrame = frame.frame.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let existing = try findActiveCard(term: trimmedFrame, context: context) {
+            return existing
+        }
+
+        var tags = frame.suggestedTags
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "#")) }
+            .filter { !$0.isEmpty }
+        if !tags.contains(where: { $0.caseInsensitiveCompare("Writing") == .orderedSame }) {
+            tags.insert("Writing", at: 0)
+        }
+
+        let trimmedExample = frame.exampleEn.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCloze = frame.clozePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedCloze = trimmedCloze.isEmpty ? trimmedExample : trimmedCloze
+        let now = Date()
+        let card = CardEntity(
+            term: trimmedFrame,
+            cardType: CardType.frame.rawValue,
+            ipa: "",
+            partOfSpeech: frame.category.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "Writing"
+                : frame.category.trimmingCharacters(in: .whitespacesAndNewlines),
+            register: frame.register.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "Học thuật / Writing"
+                : frame.register.trimmingCharacters(in: .whitespacesAndNewlines),
+            registerLevel: frame.registerLevel ?? 5,
+            nuanceVi: frame.nuanceVi.trimmingCharacters(in: .whitespacesAndNewlines),
+            exampleEn: trimmedExample.isEmpty ? trimmedFrame : trimmedExample,
+            exampleVi: frame.exampleVi.trimmingCharacters(in: .whitespacesAndNewlines),
+            clozePrompt: resolvedCloze.isEmpty ? trimmedFrame : resolvedCloze,
+            cueVi: frame.functionVi.trimmingCharacters(in: .whitespacesAndNewlines),
+            tagsJson: TagNormalizer.encode(tags),
+            sourceQuery: sourceQuery?.trimmingCharacters(in: .whitespacesAndNewlines),
             createdAt: now,
             updatedAt: now,
             needsSync: true

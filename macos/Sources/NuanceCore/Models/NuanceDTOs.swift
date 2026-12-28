@@ -111,6 +111,27 @@ public struct LookupResponse: Codable, Sendable, Equatable {
     }
 }
 
+public enum CardType: String, Codable, Sendable, CaseIterable, Equatable, Hashable {
+    case vocab
+    case frame
+
+    public var labelVi: String {
+        switch self {
+        case .vocab: return "Từ vựng"
+        case .frame: return "Writing"
+        }
+    }
+
+    public static func from(raw: String?) -> CardType {
+        guard let normalized = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              let type = CardType(rawValue: normalized)
+        else {
+            return .vocab
+        }
+        return type
+    }
+}
+
 public enum MasteryStage: String, Codable, Sendable, CaseIterable, Equatable, Hashable {
     case passive
     case prompted
@@ -148,9 +169,20 @@ public enum LearnExerciseType: String, Codable, Sendable, CaseIterable, Equatabl
     case typingCloze = "typing_cloze"
     case listenType = "listen_type"
     case contextualApply = "contextual_apply"
+    case frameCloze = "frame_cloze"
+    case guidedFrameApply = "guided_frame_apply"
+    case blindFrameApply = "blind_frame_apply"
 
     public var isListening: Bool {
         self == .listenChoice || self == .listenType
+    }
+
+    public var isApply: Bool {
+        self == .contextualApply || self == .guidedFrameApply || self == .blindFrameApply
+    }
+
+    public var isFrameExercise: Bool {
+        self == .frameCloze || self == .guidedFrameApply || self == .blindFrameApply
     }
 
     public var badgeLabelVi: String {
@@ -160,6 +192,9 @@ public enum LearnExerciseType: String, Codable, Sendable, CaseIterable, Equatabl
         case .typingCloze: return "Gõ cụm từ"
         case .listenType: return "Nghe & gõ"
         case .contextualApply: return "Đặt câu tình huống"
+        case .frameCloze: return "Điền khớp khung"
+        case .guidedFrameApply: return "Viết theo khung"
+        case .blindFrameApply: return "Phản xạ Writing"
         }
     }
 }
@@ -172,6 +207,8 @@ public struct ApplyEvaluateRequest: Codable, Sendable, Equatable {
     public var register: String?
     public var registerLevel: Int?
     public var nuanceVi: String?
+    public var cardType: CardType?
+    public var exerciseType: LearnExerciseType?
 
     public init(
         cardId: String?,
@@ -180,7 +217,9 @@ public struct ApplyEvaluateRequest: Codable, Sendable, Equatable {
         userSentence: String,
         register: String? = nil,
         registerLevel: Int? = nil,
-        nuanceVi: String? = nil
+        nuanceVi: String? = nil,
+        cardType: CardType? = nil,
+        exerciseType: LearnExerciseType? = nil
     ) {
         self.cardId = cardId
         self.term = term
@@ -189,10 +228,12 @@ public struct ApplyEvaluateRequest: Codable, Sendable, Equatable {
         self.register = register
         self.registerLevel = registerLevel
         self.nuanceVi = nuanceVi
+        self.cardType = cardType
+        self.exerciseType = exerciseType
     }
 
     enum CodingKeys: String, CodingKey {
-        case cardId, term, contextPromptVi, userSentence, register, registerLevel, nuanceVi
+        case cardId, term, contextPromptVi, userSentence, register, registerLevel, nuanceVi, cardType, exerciseType
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -204,6 +245,8 @@ public struct ApplyEvaluateRequest: Codable, Sendable, Equatable {
         try container.encodeIfPresent(register, forKey: .register)
         try container.encodeIfPresent(registerLevel, forKey: .registerLevel)
         try container.encodeIfPresent(nuanceVi, forKey: .nuanceVi)
+        try container.encodeIfPresent(cardType, forKey: .cardType)
+        try container.encodeIfPresent(exerciseType, forKey: .exerciseType)
     }
 }
 
@@ -238,6 +281,7 @@ public struct ApplyEvaluateResponse: Codable, Sendable, Equatable {
 public struct LearnSessionCardInput: Codable, Sendable, Equatable {
     public var cardId: String
     public var term: String
+    public var cardType: CardType
     public var partOfSpeech: String
     public var register: String
     public var registerLevel: Int?
@@ -250,6 +294,7 @@ public struct LearnSessionCardInput: Codable, Sendable, Equatable {
     public init(
         cardId: String,
         term: String,
+        cardType: CardType = .vocab,
         partOfSpeech: String = "",
         register: String = "",
         registerLevel: Int? = nil,
@@ -261,6 +306,7 @@ public struct LearnSessionCardInput: Codable, Sendable, Equatable {
     ) {
         self.cardId = cardId
         self.term = term
+        self.cardType = cardType
         self.partOfSpeech = partOfSpeech
         self.register = register
         self.registerLevel = registerLevel
@@ -269,6 +315,25 @@ public struct LearnSessionCardInput: Codable, Sendable, Equatable {
         self.cueVi = cueVi
         self.masteryStage = masteryStage
         self.stageStreak = stageStreak
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cardId, term, cardType, partOfSpeech, register, registerLevel, nuanceVi, exampleEn, cueVi, masteryStage, stageStreak
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        cardId = try container.decode(String.self, forKey: .cardId)
+        term = try container.decode(String.self, forKey: .term)
+        cardType = try container.decodeIfPresent(CardType.self, forKey: .cardType) ?? .vocab
+        partOfSpeech = try container.decodeIfPresent(String.self, forKey: .partOfSpeech) ?? ""
+        register = try container.decodeIfPresent(String.self, forKey: .register) ?? ""
+        registerLevel = try container.decodeIfPresent(Int.self, forKey: .registerLevel)
+        nuanceVi = try container.decode(String.self, forKey: .nuanceVi)
+        exampleEn = try container.decodeIfPresent(String.self, forKey: .exampleEn) ?? ""
+        cueVi = try container.decodeIfPresent(String.self, forKey: .cueVi) ?? ""
+        masteryStage = try container.decodeIfPresent(MasteryStage.self, forKey: .masteryStage) ?? .passive
+        stageStreak = try container.decodeIfPresent(Int.self, forKey: .stageStreak) ?? 0
     }
 }
 
@@ -438,9 +503,87 @@ public struct TtsResponse: Codable, Sendable, Equatable {
     }
 }
 
+public struct FrameExtractRequest: Codable, Sendable, Equatable {
+    public var input: String
+    public var contextHint: String?
+
+    public init(input: String, contextHint: String? = nil) {
+        self.input = input
+        self.contextHint = contextHint
+    }
+}
+
+public struct ExtractedFrame: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var frame: String
+    public var functionVi: String
+    public var category: String
+    public var register: String
+    public var registerLevel: Int?
+    public var nuanceVi: String
+    public var exampleEn: String
+    public var exampleVi: String
+    public var clozePrompt: String
+    public var suggestedTags: [String]
+
+    public init(
+        id: String = UUID().uuidString,
+        frame: String,
+        functionVi: String,
+        category: String = "Writing",
+        register: String = "Học thuật / Writing",
+        registerLevel: Int? = 5,
+        nuanceVi: String,
+        exampleEn: String,
+        exampleVi: String = "",
+        clozePrompt: String = "",
+        suggestedTags: [String] = ["Writing"]
+    ) {
+        self.id = id
+        self.frame = frame
+        self.functionVi = functionVi
+        self.category = category
+        self.register = register
+        self.registerLevel = registerLevel
+        self.nuanceVi = nuanceVi
+        self.exampleEn = exampleEn
+        self.exampleVi = exampleVi
+        self.clozePrompt = clozePrompt
+        self.suggestedTags = suggestedTags
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case frame, functionVi, category, register, registerLevel, nuanceVi, exampleEn, exampleVi, clozePrompt, suggestedTags
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = UUID().uuidString
+        frame = try container.decode(String.self, forKey: .frame)
+        functionVi = try container.decode(String.self, forKey: .functionVi)
+        category = try container.decodeIfPresent(String.self, forKey: .category) ?? "Writing"
+        register = try container.decodeIfPresent(String.self, forKey: .register) ?? "Học thuật / Writing"
+        registerLevel = try container.decodeIfPresent(Int.self, forKey: .registerLevel)
+        nuanceVi = try container.decode(String.self, forKey: .nuanceVi)
+        exampleEn = try container.decode(String.self, forKey: .exampleEn)
+        exampleVi = try container.decodeIfPresent(String.self, forKey: .exampleVi) ?? ""
+        clozePrompt = try container.decodeIfPresent(String.self, forKey: .clozePrompt) ?? ""
+        suggestedTags = try container.decodeIfPresent([String].self, forKey: .suggestedTags) ?? ["Writing"]
+    }
+}
+
+public struct FrameExtractResponse: Codable, Sendable, Equatable {
+    public var frames: [ExtractedFrame]
+
+    public init(frames: [ExtractedFrame]) {
+        self.frames = frames
+    }
+}
+
 public struct CardRecord: Codable, Sendable, Equatable {
     public var id: String
     public var term: String
+    public var cardType: CardType
     public var ipa: String
     public var partOfSpeech: String
     public var register: String
@@ -461,6 +604,7 @@ public struct CardRecord: Codable, Sendable, Equatable {
     public init(
         id: String,
         term: String,
+        cardType: CardType = .vocab,
         ipa: String,
         partOfSpeech: String,
         register: String,
@@ -480,6 +624,7 @@ public struct CardRecord: Codable, Sendable, Equatable {
     ) {
         self.id = id
         self.term = term
+        self.cardType = cardType
         self.ipa = ipa
         self.partOfSpeech = partOfSpeech
         self.register = register
@@ -496,6 +641,33 @@ public struct CardRecord: Codable, Sendable, Equatable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.deletedAt = deletedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, term, cardType, ipa, partOfSpeech, register, registerLevel, nuanceVi, exampleEn, exampleVi, clozePrompt, cueVi, tags, audioUsKey, audioUkKey, sourceQuery, createdAt, updatedAt, deletedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        term = try container.decode(String.self, forKey: .term)
+        cardType = try container.decodeIfPresent(CardType.self, forKey: .cardType) ?? .vocab
+        ipa = try container.decode(String.self, forKey: .ipa)
+        partOfSpeech = try container.decode(String.self, forKey: .partOfSpeech)
+        register = try container.decode(String.self, forKey: .register)
+        registerLevel = try container.decodeIfPresent(Int.self, forKey: .registerLevel)
+        nuanceVi = try container.decode(String.self, forKey: .nuanceVi)
+        exampleEn = try container.decode(String.self, forKey: .exampleEn)
+        exampleVi = try container.decode(String.self, forKey: .exampleVi)
+        clozePrompt = try container.decode(String.self, forKey: .clozePrompt)
+        cueVi = try container.decode(String.self, forKey: .cueVi)
+        tags = try container.decode([String].self, forKey: .tags)
+        audioUsKey = try container.decodeIfPresent(String.self, forKey: .audioUsKey)
+        audioUkKey = try container.decodeIfPresent(String.self, forKey: .audioUkKey)
+        sourceQuery = try container.decodeIfPresent(String.self, forKey: .sourceQuery)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        deletedAt = try container.decodeIfPresent(Date.self, forKey: .deletedAt)
     }
 }
 

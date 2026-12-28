@@ -105,6 +105,30 @@ paths:
         "500":
           $ref: "#/components/responses/InternalError"
 
+  /v1/frames/extract:
+    post:
+      summary: Extract reusable Writing sentence frames from a single sentence or multi-item note
+      operationId: extractWritingFrames
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FrameExtractRequest"
+      responses:
+        "200":
+          description: Structured list of extracted sentence frames ready to edit and save
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FrameExtractResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
   /v1/tts:
     post:
       summary: Synthesize or retrieve cached pronunciation audio
@@ -357,6 +381,11 @@ components:
           type: string
           format: date-time
 
+    CardType:
+      type: string
+      enum: [vocab, frame]
+      description: Distinguishes regular vocabulary cards from reusable Writing sentence frames.
+
     ApplyEvaluateRequest:
       type: object
       required: [term, contextPromptVi, userSentence]
@@ -365,6 +394,7 @@ components:
           type: string
         term:
           type: string
+          maxLength: 500
           example: come in handy
         contextPromptVi:
           type: string
@@ -380,6 +410,10 @@ components:
         nuanceVi:
           type: string
           maxLength: 600
+        cardType:
+          $ref: "#/components/schemas/CardType"
+        exerciseType:
+          $ref: "#/components/schemas/LearnExerciseType"
 
     ApplyEvaluateResponse:
       type: object
@@ -425,6 +459,9 @@ components:
         - typing_cloze
         - listen_type
         - contextual_apply
+        - frame_cloze
+        - guided_frame_apply
+        - blind_frame_apply
 
     LearnSessionCardInput:
       type: object
@@ -434,7 +471,9 @@ components:
           type: string
         term:
           type: string
-          maxLength: 200
+          maxLength: 500
+        cardType:
+          $ref: "#/components/schemas/CardType"
         partOfSpeech:
           type: string
           maxLength: 80
@@ -579,6 +618,73 @@ components:
           type: string
           example: audio/mpeg
 
+    FrameExtractRequest:
+      type: object
+      required: [input]
+      properties:
+        input:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        contextHint:
+          type: string
+          maxLength: 300
+
+    ExtractedFrame:
+      type: object
+      required:
+        - frame
+        - functionVi
+        - category
+        - register
+        - nuanceVi
+        - exampleEn
+        - exampleVi
+        - clozePrompt
+        - suggestedTags
+      properties:
+        frame:
+          type: string
+          maxLength: 500
+        functionVi:
+          type: string
+          maxLength: 300
+        category:
+          type: string
+          maxLength: 80
+        register:
+          type: string
+          maxLength: 120
+        registerLevel:
+          $ref: "#/components/schemas/RegisterLevel"
+        nuanceVi:
+          type: string
+          maxLength: 600
+        exampleEn:
+          type: string
+          maxLength: 500
+        exampleVi:
+          type: string
+          maxLength: 500
+        clozePrompt:
+          type: string
+          maxLength: 500
+        suggestedTags:
+          type: array
+          items:
+            type: string
+
+    FrameExtractResponse:
+      type: object
+      required: [frames]
+      properties:
+        frames:
+          type: array
+          minItems: 1
+          maxItems: 12
+          items:
+            $ref: "#/components/schemas/ExtractedFrame"
+
     CardRecord:
       type: object
       required:
@@ -600,6 +706,8 @@ components:
           type: string
         term:
           type: string
+        cardType:
+          $ref: "#/components/schemas/CardType"
         ipa:
           type: string
         partOfSpeech:

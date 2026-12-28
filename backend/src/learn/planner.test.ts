@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assignExerciseTypes, sanitizeLearnItems } from "./planner.ts";
+import { extractJsonObject } from "../ai/json.ts";
 import {
+  FrameExtractResponseSchema,
   LearnSessionAiPayloadSchema,
   LearnSessionResponseSchema,
   type LearnSessionCardInput,
@@ -11,16 +13,24 @@ function makeCard(
   id: string,
   stage: "passive" | "prompted" | "active",
   streak = 0,
+  cardType: "vocab" | "frame" = "vocab",
 ): LearnSessionCardInput {
   return {
     cardId: id,
-    term: "push back",
-    partOfSpeech: "phrasal verb",
-    register: "Công việc / Tự nhiên",
-    registerLevel: 4,
-    nuanceVi: "Dời lịch hoặc trì hoãn một việc sang thời điểm sau.",
-    exampleEn: "We had to push back the launch.",
-    cueVi: "Dời lịch họp sang tuần sau",
+    term: cardType === "frame" ? "A ranked first at X%, followed by B (Y%) and C (Z%)." : "push back",
+    cardType,
+    partOfSpeech: cardType === "frame" ? "Task 1 · So sánh" : "phrasal verb",
+    register: cardType === "frame" ? "Học thuật / Writing" : "Công việc / Tự nhiên",
+    registerLevel: cardType === "frame" ? 5 : 4,
+    nuanceVi:
+      cardType === "frame"
+        ? "Dùng dấu phẩy trước followed by để liệt kê thứ hạng nối tiếp."
+        : "Dời lịch hoặc trì hoãn một việc sang thời điểm sau.",
+    exampleEn:
+      cardType === "frame"
+        ? "Norway ranked first at 82%, followed by Sweden (54%) and Germany (30%)."
+        : "We had to push back the launch.",
+    cueVi: cardType === "frame" ? "Xếp hạng nối tiếp 3 đối tượng" : "Dời lịch họp sang tuần sau",
     masteryStage: stage,
     stageStreak: streak,
   };
@@ -328,4 +338,117 @@ test("sanitizeLearnItems downgrades listening exercises when audioText exceeds 3
 
   assert.equal(sanitized[2].exerciseType, "typing_cloze");
   assert.equal(sanitized[2].audioText, null);
+});
+
+test("assignExerciseTypes routes frame cards through frame_cloze -> guided_frame_apply -> blind_frame_apply", () => {
+  const cards = [
+    makeCard("f1", "passive", 0, "frame"),
+    makeCard("f2", "passive", 1, "frame"),
+    makeCard("f3", "prompted", 0, "frame"),
+    makeCard("f4", "prompted", 1, "frame"),
+    makeCard("f5", "active", 0, "frame"),
+  ];
+  const planned = assignExerciseTypes(cards, true);
+  assert.deepEqual(
+    planned.map((p) => p.exerciseType),
+    [
+      "frame_cloze",
+      "guided_frame_apply",
+      "guided_frame_apply",
+      "blind_frame_apply",
+      "blind_frame_apply",
+    ],
+  );
+});
+
+test("sanitizeLearnItems keeps frame exercises non-listening and blanks only connector in frame_cloze", () => {
+  const planned = assignExerciseTypes(
+    [makeCard("f1", "passive", 0, "frame"), makeCard("f2", "active", 0, "frame")],
+    true,
+  );
+  const sanitized = sanitizeLearnItems(planned, [
+    {
+      cardId: "f1",
+      exerciseType: "frame_cloze",
+      sentenceEn: "Solar ranked first at 45%, followed by wind (32%) and hydro (18%).",
+      blankedSentenceEn: "",
+      sentenceVi: "Năng lượng mặt trời đứng đầu với 45%, theo sau là gió (32%) và thủy điện (18%).",
+      expectedAnswer: "followed by",
+      acceptedAnswers: ["followed by"],
+      contextPromptVi: "Xếp hạng nguồn điện: Mặt trời 45%, gió 32%, thủy điện 18%",
+      grammarHintVi: "Mệnh đề phân từ quá khứ",
+      explanationVi: "Dùng dấu phẩy trước followed by.",
+      options: null,
+      correctOptionId: null,
+      audioText: "Solar ranked first at 45%, followed by wind (32%) and hydro (18%).",
+    },
+    {
+      cardId: "f2",
+      exerciseType: "blind_frame_apply",
+      sentenceEn: "Tea ranked first at 60%, followed by coffee (25%) and juice (15%).",
+      blankedSentenceEn: "",
+      sentenceVi: "Trà đứng đầu với 60%, theo sau là cà phê (25%) và nước ép (15%).",
+      expectedAnswer: "followed by",
+      acceptedAnswers: ["followed by"],
+      contextPromptVi: "Viết 1 câu xếp hạng nối tiếp: Trà 60%, cà phê 25%, nước ép 15%",
+      grammarHintVi: "",
+      explanationVi: "Khung xương sống xếp hạng nối tiếp.",
+      options: null,
+      correctOptionId: null,
+      audioText: null,
+    },
+  ]);
+
+  assert.equal(sanitized[0].exerciseType, "frame_cloze");
+  assert.equal(
+    sanitized[0].blankedSentenceEn,
+    "Solar ranked first at 45%, ______ wind (32%) and hydro (18%).",
+  );
+  assert.equal(sanitized[0].audioText, null);
+  assert.equal(sanitized[1].exerciseType, "blind_frame_apply");
+  assert.equal(sanitized[1].audioText, null);
+  assert.ok(sanitized[1].blankedSentenceEn.length > 0);
+});
+
+test("FrameExtractResponseSchema validates extracted writing frames", () => {
+  const parsed = FrameExtractResponseSchema.parse({
+    frames: [
+      {
+        frame: "A ranked first at X%, followed by B (Y%) and C (Z%).",
+        functionVi: "Xếp hạng nối tiếp 3 đối tượng",
+        category: "Task 1 · So sánh",
+        register: "Học thuật / Writing",
+        registerLevel: 5,
+        nuanceVi: "Dùng dấu phẩy trước followed by.",
+        exampleEn: "Norway ranked first at 82%, followed by Sweden (54%) and Germany (30%).",
+        exampleVi: "Na Uy đứng đầu với 82%, theo sau là Thụy Điển (54%) và Đức (30%).",
+        clozePrompt: "Norway ranked first at 82%, ______ Sweden (54%) and Germany (30%).",
+        suggestedTags: ["Writing", "Task1", "Comparison"],
+      },
+    ],
+  });
+  assert.equal(parsed.frames.length, 1);
+  assert.equal(parsed.frames[0].registerLevel, 5);
+});
+
+test("extractJsonObject parses valid, fenced, missing-comma, and trailing-comma JSON", () => {
+  assert.deepEqual(extractJsonObject('{"items":[{"cardId":"1"}]}'), {
+    items: [{ cardId: "1" }],
+  });
+
+  assert.deepEqual(extractJsonObject('```json\n{"items":[{"cardId":"2"}]}\n```'), {
+    items: [{ cardId: "2" }],
+  });
+
+  // Missing comma between adjacent array objects (line/col `Expected ',' or ']'` error class)
+  const missingComma = '{\n  "items": [\n    {"cardId": "1"}\n    {"cardId": "2"}\n  ]\n}';
+  assert.deepEqual(extractJsonObject(missingComma), {
+    items: [{ cardId: "1" }, { cardId: "2" }],
+  });
+
+  // Trailing commas before closing brackets
+  const trailingComma = '{"items": [{"cardId": "1",},],}';
+  assert.deepEqual(extractJsonObject(trailingComma), {
+    items: [{ cardId: "1" }],
+  });
 });

@@ -25,6 +25,21 @@ export function assignExerciseTypes(
   return cards.map((card) => {
     let exerciseType: LearnExerciseType;
 
+    if (card.cardType === "frame") {
+      switch (card.masteryStage) {
+        case "passive":
+          exerciseType = card.stageStreak === 0 ? "frame_cloze" : "guided_frame_apply";
+          break;
+        case "prompted":
+          exerciseType = card.stageStreak === 0 ? "guided_frame_apply" : "blind_frame_apply";
+          break;
+        case "active":
+          exerciseType = "blind_frame_apply";
+          break;
+      }
+      return { card, exerciseType };
+    }
+
     switch (card.masteryStage) {
       case "passive": {
         if (!audioEnabled) {
@@ -152,14 +167,19 @@ export function sanitizeLearnItems(
       throw new Error(`AI response omitted learn item for cardId=${planned.card.cardId}`);
     }
 
+    const isFrameApply =
+      planned.exerciseType === "guided_frame_apply" ||
+      planned.exerciseType === "blind_frame_apply";
     const expectedAnswer = raw.expectedAnswer.trim() || planned.card.term;
     const sentenceEn = raw.sentenceEn.trim();
-    const blankedSentenceEn = ensureBlankedSentence(
-      sentenceEn,
-      raw.blankedSentenceEn,
-      expectedAnswer,
-      planned.card.term,
-    );
+    const blankedSentenceEn = isFrameApply
+      ? (raw.blankedSentenceEn.trim() || sentenceEn)
+      : ensureBlankedSentence(
+          sentenceEn,
+          raw.blankedSentenceEn,
+          expectedAnswer,
+          planned.card.term,
+        );
     const acceptedAnswers = normalizeAcceptedAnswers(expectedAnswer, raw.acceptedAnswers ?? []);
 
     let exerciseType = planned.exerciseType;

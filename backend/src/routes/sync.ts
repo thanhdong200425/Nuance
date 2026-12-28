@@ -12,6 +12,7 @@ export const syncRoute = new Hono<{ Bindings: Env }>();
 interface CardRow {
   id: string;
   term: string;
+  card_type: "vocab" | "frame";
   ipa: string;
   part_of_speech: string;
   register: string;
@@ -68,6 +69,7 @@ function mapCardRow(row: CardRow): CardRecord {
   return {
     id: row.id,
     term: row.term,
+    cardType: row.card_type ?? "vocab",
     ipa: row.ipa,
     partOfSpeech: row.part_of_speech,
     register: row.register,
@@ -136,53 +138,106 @@ syncRoute.post("/", async (c) => {
   const statements: D1PreparedStatement[] = [];
 
   for (const card of upsertedCards) {
-    statements.push(
-      c.env.DB.prepare(
-        `INSERT INTO cards (
-          id, term, ipa, part_of_speech, register, register_level, nuance_vi, example_en, example_vi,
-          cloze_prompt, cue_vi, tags_json, audio_us_key, audio_uk_key, source_query,
-          created_at, updated_at, deleted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          term = excluded.term,
-          ipa = excluded.ipa,
-          part_of_speech = excluded.part_of_speech,
-          register = excluded.register,
-          register_level = COALESCE(excluded.register_level, cards.register_level),
-          nuance_vi = excluded.nuance_vi,
-          example_en = excluded.example_en,
-          example_vi = excluded.example_vi,
-          cloze_prompt = excluded.cloze_prompt,
-          cue_vi = excluded.cue_vi,
-          tags_json = excluded.tags_json,
-          audio_us_key = excluded.audio_us_key,
-          audio_uk_key = excluded.audio_uk_key,
-          source_query = excluded.source_query,
-          updated_at = excluded.updated_at,
-          deleted_at = excluded.deleted_at
-        WHERE excluded.updated_at > cards.updated_at`,
-      ).bind(
-        card.id,
-        card.term,
-        card.ipa,
-        card.partOfSpeech,
-        card.register,
-        // Clients that do not know this field send nothing. COALESCE keeps the stored level.
-        card.registerLevel ?? null,
-        card.nuanceVi,
-        card.exampleEn,
-        card.exampleVi,
-        card.clozePrompt,
-        card.cueVi,
-        JSON.stringify(card.tags),
-        card.audioUsKey ?? null,
-        card.audioUkKey ?? null,
-        card.sourceQuery ?? null,
-        card.createdAt,
-        card.updatedAt,
-        card.deletedAt ?? null,
-      ),
-    );
+    if (card.cardType !== undefined) {
+      statements.push(
+        c.env.DB.prepare(
+          `INSERT INTO cards (
+            id, term, card_type, ipa, part_of_speech, register, register_level, nuance_vi, example_en, example_vi,
+            cloze_prompt, cue_vi, tags_json, audio_us_key, audio_uk_key, source_query,
+            created_at, updated_at, deleted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            term = excluded.term,
+            card_type = excluded.card_type,
+            ipa = excluded.ipa,
+            part_of_speech = excluded.part_of_speech,
+            register = excluded.register,
+            register_level = COALESCE(excluded.register_level, cards.register_level),
+            nuance_vi = excluded.nuance_vi,
+            example_en = excluded.example_en,
+            example_vi = excluded.example_vi,
+            cloze_prompt = excluded.cloze_prompt,
+            cue_vi = excluded.cue_vi,
+            tags_json = excluded.tags_json,
+            audio_us_key = excluded.audio_us_key,
+            audio_uk_key = excluded.audio_uk_key,
+            source_query = excluded.source_query,
+            updated_at = excluded.updated_at,
+            deleted_at = excluded.deleted_at
+          WHERE excluded.updated_at > cards.updated_at`,
+        ).bind(
+          card.id,
+          card.term,
+          card.cardType,
+          card.ipa,
+          card.partOfSpeech,
+          card.register,
+          // Clients that do not know this field send nothing. COALESCE keeps the stored level.
+          card.registerLevel ?? null,
+          card.nuanceVi,
+          card.exampleEn,
+          card.exampleVi,
+          card.clozePrompt,
+          card.cueVi,
+          JSON.stringify(card.tags),
+          card.audioUsKey ?? null,
+          card.audioUkKey ?? null,
+          card.sourceQuery ?? null,
+          card.createdAt,
+          card.updatedAt,
+          card.deletedAt ?? null,
+        ),
+      );
+    } else {
+      // Legacy clients omit cardType. Omitting it lets SQLite default 'vocab' apply on INSERT
+      // and preserves existing 'frame' rows on UPDATE.
+      statements.push(
+        c.env.DB.prepare(
+          `INSERT INTO cards (
+            id, term, ipa, part_of_speech, register, register_level, nuance_vi, example_en, example_vi,
+            cloze_prompt, cue_vi, tags_json, audio_us_key, audio_uk_key, source_query,
+            created_at, updated_at, deleted_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET
+            term = excluded.term,
+            ipa = excluded.ipa,
+            part_of_speech = excluded.part_of_speech,
+            register = excluded.register,
+            register_level = COALESCE(excluded.register_level, cards.register_level),
+            nuance_vi = excluded.nuance_vi,
+            example_en = excluded.example_en,
+            example_vi = excluded.example_vi,
+            cloze_prompt = excluded.cloze_prompt,
+            cue_vi = excluded.cue_vi,
+            tags_json = excluded.tags_json,
+            audio_us_key = excluded.audio_us_key,
+            audio_uk_key = excluded.audio_uk_key,
+            source_query = excluded.source_query,
+            updated_at = excluded.updated_at,
+            deleted_at = excluded.deleted_at
+          WHERE excluded.updated_at > cards.updated_at`,
+        ).bind(
+          card.id,
+          card.term,
+          card.ipa,
+          card.partOfSpeech,
+          card.register,
+          card.registerLevel ?? null,
+          card.nuanceVi,
+          card.exampleEn,
+          card.exampleVi,
+          card.clozePrompt,
+          card.cueVi,
+          JSON.stringify(card.tags),
+          card.audioUsKey ?? null,
+          card.audioUkKey ?? null,
+          card.sourceQuery ?? null,
+          card.createdAt,
+          card.updatedAt,
+          card.deletedAt ?? null,
+        ),
+      );
+    }
   }
 
   for (const state of upsertedFsrsStates) {

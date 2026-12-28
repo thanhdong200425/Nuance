@@ -49,7 +49,9 @@ import com.nuance.app.data.audio.AudioPlaybackState
 import com.nuance.app.data.fsrs.FsrsScheduler
 import com.nuance.app.data.local.CardWithFsrs
 import com.nuance.app.data.model.Accent
+import com.nuance.app.data.model.CardType
 import com.nuance.app.data.model.MasteryStage
+import com.nuance.app.ui.CardTypeFilter
 import com.nuance.app.ui.VaultUiState
 import com.nuance.app.ui.components.AccentAudioPill
 import com.nuance.app.ui.components.EditorialCard
@@ -76,6 +78,8 @@ fun VaultScreen(
     onDeleteCard: (String, String) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    onSelectCardType: (CardTypeFilter) -> Unit = {},
+    onOpenAddWriting: () -> Unit = {},
 ) {
     val now = remember(state.cards, state.dueCount) { Instant.now() }
     val tagItems = remember(state.availableTags) {
@@ -89,17 +93,67 @@ fun VaultScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "vault_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = "Kho từ",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                )
-                Text(
-                    text = "${state.totalCount} thẻ đã lưu · ${state.dueCount} đến hạn ôn hôm nay",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "Kho từ",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        text = "${state.totalCount} thẻ đã lưu · ${state.dueCount} đến hạn ôn hôm nay",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenAddWriting,
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "+ Writing",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+
+        item(key = "vault_type_filter") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CardTypeFilter.entries.forEach { filter ->
+                    val isSelected = state.cardTypeFilter == filter
+                    Surface(
+                        onClick = { onSelectCardType(filter) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onBackground
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSelected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                    ) {
+                        Text(
+                            text = filter.labelVi,
+                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.background
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
             }
         }
 
@@ -242,9 +296,18 @@ fun VaultScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
+                        val isFrame = CardType.fromApiValue(selected.card.cardType) == CardType.FRAME
+                        if (isFrame && selected.card.cueVi.isNotBlank()) {
+                            Text(
+                                text = "WRITING · ${selected.card.cueVi}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         Text(
                             text = selected.card.term,
-                            style = MaterialTheme.typography.headlineMedium,
+                            style = if (isFrame) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         IpaMetadataLine(
@@ -264,19 +327,21 @@ fun VaultScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccentAudioPill(
-                        accent = Accent.US,
-                        text = selected.card.term,
-                        audioState = audioState,
-                        onClick = { onPlayAudio(selected.card.term, Accent.US, selected.card.id) },
-                    )
-                    AccentAudioPill(
-                        accent = Accent.UK,
-                        text = selected.card.term,
-                        audioState = audioState,
-                        onClick = { onPlayAudio(selected.card.term, Accent.UK, selected.card.id) },
-                    )
+                if (CardType.fromApiValue(selected.card.cardType) == CardType.VOCAB) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AccentAudioPill(
+                            accent = Accent.US,
+                            text = selected.card.term,
+                            audioState = audioState,
+                            onClick = { onPlayAudio(selected.card.term, Accent.US, selected.card.id) },
+                        )
+                        AccentAudioPill(
+                            accent = Accent.UK,
+                            text = selected.card.term,
+                            audioState = audioState,
+                            onClick = { onPlayAudio(selected.card.term, Accent.UK, selected.card.id) },
+                        )
+                    }
                 }
 
                 Text(
@@ -382,6 +447,7 @@ private fun VaultCardRow(
 ) {
     val card = item.card
     val tags = card.tagsList()
+    val isFrame = CardType.fromApiValue(card.cardType) == CardType.FRAME
     EditorialCard(modifier = modifier, onClick = onClick) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -392,18 +458,38 @@ private fun VaultCardRow(
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
+                if (isFrame) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                    ) {
+                        Text(
+                            text = "Writing · ${card.cueVi}",
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 Text(
                     text = card.term,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = if (isFrame) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (isFrame) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                IpaMetadataLine(
-                    ipa = card.ipa,
-                    metadata = card.register,
-                    maxLines = 1,
-                )
+                if (!isFrame) {
+                    IpaMetadataLine(
+                        ipa = card.ipa,
+                        metadata = card.register,
+                        maxLines = 1,
+                    )
+                }
             }
             DueStatusBadge(item = item, now = now)
         }

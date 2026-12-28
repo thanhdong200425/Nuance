@@ -6,6 +6,7 @@ import SwiftData
 final class CardEntity {
     @Attribute(.unique) var id: String
     var term: String
+    var cardType: String = "vocab"
     var ipa: String
     var partOfSpeech: String
     var register: String
@@ -28,6 +29,7 @@ final class CardEntity {
     init(
         id: String = UUID().uuidString,
         term: String,
+        cardType: String = CardType.vocab.rawValue,
         ipa: String,
         partOfSpeech: String,
         register: String,
@@ -48,6 +50,7 @@ final class CardEntity {
     ) {
         self.id = id
         self.term = term
+        self.cardType = cardType
         self.ipa = ipa
         self.partOfSpeech = partOfSpeech
         self.register = register
@@ -67,6 +70,10 @@ final class CardEntity {
         self.needsSync = needsSync
     }
 
+    var kind: CardType {
+        CardType.from(raw: cardType)
+    }
+
     var tags: [String] {
         get { TagNormalizer.decode(tagsJson) }
         set { tagsJson = TagNormalizer.encode(newValue) }
@@ -76,6 +83,7 @@ final class CardEntity {
         CardRecord(
             id: id,
             term: term,
+            cardType: kind,
             ipa: ipa,
             partOfSpeech: partOfSpeech,
             register: register,
@@ -97,6 +105,7 @@ final class CardEntity {
 
     func apply(_ record: CardRecord) {
         term = record.term
+        cardType = record.cardType.rawValue
         ipa = record.ipa
         partOfSpeech = record.partOfSpeech
         register = record.register

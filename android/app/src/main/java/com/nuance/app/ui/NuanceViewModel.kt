@@ -17,6 +17,8 @@ import com.nuance.app.data.local.CardWithFsrs
 import com.nuance.app.data.local.FsrsStateEntity
 import com.nuance.app.data.model.Accent
 import com.nuance.app.data.model.ApplyEvaluateResponse
+import com.nuance.app.data.model.CardType
+import com.nuance.app.data.model.ExtractedFrame
 import com.nuance.app.data.model.HealthResponse
 import com.nuance.app.data.model.LearnExerciseItem
 import com.nuance.app.data.model.LearnExerciseType
@@ -45,9 +47,36 @@ import java.time.Instant
 
 enum class ReviewTabMode {
     LEARN,
+    WRITING,
     FLASHCARD,
-    APPLY,
+    APPLY;
+
+    val isWritingTrack: Boolean get() = this == WRITING
+    val isLearnFlow: Boolean get() = this == LEARN || this == WRITING
 }
+
+enum class CardTypeFilter(val labelVi: String) {
+    ALL("Tất cả"),
+    VOCAB("Từ vựng"),
+    FRAME("Writing"),
+}
+
+@Immutable
+data class EditableExtractedFrame(
+    val id: String,
+    val selected: Boolean = true,
+    val frame: ExtractedFrame,
+)
+
+@Immutable
+data class AddWritingFrameUiState(
+    val isOpen: Boolean = false,
+    val rawInput: String = "",
+    val contextHint: String = "IELTS Writing Task 1",
+    val isExtracting: Boolean = false,
+    val extractError: String? = null,
+    val drafts: List<EditableExtractedFrame> = emptyList(),
+)
 
 enum class LearnPhase {
     IDLE,
@@ -76,6 +105,7 @@ data class LearnAnswerOutcome(
     val intervalPreviews: Map<Int, String> = emptyMap(),
     val transition: MasteryTransition? = null,
     val isRetry: Boolean = false,
+    val usedFramePeek: Boolean = false,
     val isOverrideExpanded: Boolean = false,
     val committedReview: CommittedReview? = null,
 )
@@ -103,6 +133,7 @@ data class LearnSessionUiState(
     val applySentence: String = "",
     val isEvaluatingApply: Boolean = false,
     val applyError: String? = null,
+    val frameHintRevealed: Boolean = false,
     val outcome: LearnAnswerOutcome? = null,
     val promotedWords: List<PromotedWordSummary> = emptyList(),
     val errorMessage: String? = null,
@@ -141,6 +172,9 @@ data class ReviewUiState(
     val mode: ReviewTabMode = ReviewTabMode.LEARN,
     val currentCard: CardWithFsrs? = null,
     val dueCount: Int = 0,
+    val vocabDueCount: Int = 0,
+    val writingDueCount: Int = 0,
+    val writingTotalCount: Int = 0,
     val reviewedToday: Int = 0,
     val dailyCap: Int = 15,
     val isAnswerRevealed: Boolean = false,
@@ -157,6 +191,7 @@ data class ReviewUiState(
 data class VaultUiState(
     val searchQuery: String = "",
     val selectedTag: String? = null,
+    val cardTypeFilter: CardTypeFilter = CardTypeFilter.ALL,
     val availableTags: List<String> = emptyList(),
     val cards: List<CardWithFsrs> = emptyList(),
     val totalCount: Int = 0,
@@ -209,6 +244,7 @@ private data class ReviewTransient(
 private data class VaultTransient(
     val vaultQuery: String = "",
     val vaultTag: String? = null,
+    val cardTypeFilter: CardTypeFilter = CardTypeFilter.ALL,
     val selectedVaultCardId: String? = null,
 )
 
@@ -226,6 +262,8 @@ private data class DerivedRepoSnapshot(
     val cardsById: Map<String, CardWithFsrs>,
     val reviewedTodayIds: Set<String>,
     val selection: DailySelection,
+    val writingSelection: DailySelection,
+    val writingTotalCount: Int,
     val savedTerms: Set<String>,
     val allTags: List<String>,
     val history: List<LookupResponse>,
@@ -243,6 +281,8 @@ private data class ReviewRepoSlice(
     val now: Instant,
     val cardsById: Map<String, CardWithFsrs>,
     val selection: DailySelection,
+    val writingSelection: DailySelection,
+    val writingTotalCount: Int,
     val dailyCap: Int,
     val preferredAccent: Accent,
 )
@@ -280,6 +320,9 @@ class NuanceViewModel(
     private val _snackbarState = MutableStateFlow(SnackbarUiState())
     val snackbarState: StateFlow<SnackbarUiState> = _snackbarState.asStateFlow()
 
+    private val _addWritingState = MutableStateFlow(AddWritingFrameUiState())
+    val addWritingState: StateFlow<AddWritingFrameUiState> = _addWritingState.asStateFlow()
+
     val audioState: StateFlow<AudioPlaybackState> = repository.audioState
 
     private var isLearnRequestInFlight = false
@@ -298,9 +341,19 @@ class NuanceViewModel(
     ) { cards, history, reviewedTodayIds, settings, hasToken ->
         val now = Instant.now()
         val cardsById = cards.associateBy { it.card.id }
+        val vocabCards = cards.filter { CardType.fromApiValue(it.card.cardType) == CardType.VOCAB }
+        val frameCards = cards.filter { CardType.fromApiValue(it.card.cardType) == CardType.FRAME }
+        val vocabIds = vocabCards.map { it.card.id }.toSet()
+        val frameIds = frameCards.map { it.card.id }.toSet()
         val selection = DailyReviewSelector.select(
-            cards = cards,
-            reviewedTodayCardIds = reviewedTodayIds,
+            cards = vocabCards,
+            reviewedTodayCardIds = reviewedTodayIds.filter { it in vocabIds }.toSet(),
+            dailyCap = settings.dailyCap,
+            now = now,
+        )
+        val writingSelection = DailyReviewSelector.select(
+            cards = frameCards,
+            reviewedTodayCardIds = reviewedTodayIds.filter { it in frameIds }.toSet(),
             dailyCap = settings.dailyCap,
             now = now,
         )
@@ -317,6 +370,8 @@ class NuanceViewModel(
             cardsById = cardsById,
             reviewedTodayIds = reviewedTodayIds,
             selection = selection,
+            writingSelection = writingSelection,
+            writingTotalCount = frameCards.size,
             savedTerms = savedTerms,
             allTags = allTags,
             history = history,
@@ -347,7 +402,10 @@ class NuanceViewModel(
         )
 
     val dueCount: StateFlow<Int> = derivedRepo
-        .map { it?.selection?.dueCardsForToday?.size ?: 0 }
+        .map {
+            (it?.selection?.dueCardsForToday?.size ?: 0) +
+                (it?.writingSelection?.dueCardsForToday?.size ?: 0)
+        }
         .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
@@ -406,6 +464,8 @@ class NuanceViewModel(
                     now = repo.now,
                     cardsById = repo.cardsById,
                     selection = repo.selection,
+                    writingSelection = repo.writingSelection,
+                    writingTotalCount = repo.writingTotalCount,
                     dailyCap = repo.settings.dailyCap,
                     preferredAccent = repo.settings.preferredAccent,
                 )
@@ -440,15 +500,19 @@ class NuanceViewModel(
         activeReviewCardFlow,
         reviewTransient,
     ) { repo, activeData, ui ->
+        val activeSelection = if (ui.reviewMode.isWritingTrack) repo?.writingSelection else repo?.selection
         val learnWithDueState = ui.learn.copy(
-            hasMoreDueAfterBatch = repo?.selection?.dueCardsForToday?.isNotEmpty() == true,
-            nextBatchCount = repo?.selection?.nextBatch?.size ?: 0,
+            hasMoreDueAfterBatch = activeSelection?.dueCardsForToday?.isNotEmpty() == true,
+            nextBatchCount = activeSelection?.nextBatch?.size ?: 0,
         )
         ReviewUiState(
             mode = ui.reviewMode,
             currentCard = activeData.card,
-            dueCount = repo?.selection?.dueCardsForToday?.size ?: 0,
-            reviewedToday = repo?.selection?.reviewedTodayCount ?: 0,
+            dueCount = activeSelection?.dueCardsForToday?.size ?: 0,
+            vocabDueCount = repo?.selection?.dueCardsForToday?.size ?: 0,
+            writingDueCount = repo?.writingSelection?.dueCardsForToday?.size ?: 0,
+            writingTotalCount = repo?.writingTotalCount ?: 0,
+            reviewedToday = activeSelection?.reviewedTodayCount ?: 0,
             dailyCap = repo?.dailyCap ?: 15,
             isAnswerRevealed = ui.isAnswerRevealed,
             intervalPreviews = activeData.intervalPreviews,
@@ -474,7 +538,7 @@ class NuanceViewModel(
                     cards = repo.cards,
                     cardsById = repo.cardsById,
                     allTags = repo.allTags,
-                    dueCount = repo.selection.totalDueCount,
+                    dueCount = repo.selection.totalDueCount + repo.writingSelection.totalDueCount,
                 )
             }
         }
@@ -488,29 +552,39 @@ class NuanceViewModel(
             VaultUiState(
                 searchQuery = ui.vaultQuery,
                 selectedTag = ui.vaultTag,
+                cardTypeFilter = ui.cardTypeFilter,
             )
         } else {
             val q = ui.vaultQuery.trim().lowercase()
             val selectedTag = ui.vaultTag
-            val filteredCards = if (selectedTag == null && q.isEmpty()) {
+            val typeFilter = ui.cardTypeFilter
+            val filteredCards = if (selectedTag == null && q.isEmpty() && typeFilter == CardTypeFilter.ALL) {
                 repo.cards
             } else {
                 repo.cards.filter { item ->
+                    val cardType = CardType.fromApiValue(item.card.cardType)
+                    val matchesType = when (typeFilter) {
+                        CardTypeFilter.ALL -> true
+                        CardTypeFilter.VOCAB -> cardType == CardType.VOCAB
+                        CardTypeFilter.FRAME -> cardType == CardType.FRAME
+                    }
                     val matchesTag = selectedTag == null || item.card.tagsList().any {
                         it.trim().removePrefix("#").equals(selectedTag, ignoreCase = true)
                     }
                     val matchesQuery = q.isEmpty() ||
                         item.card.term.lowercase().contains(q) ||
+                        item.card.cueVi.lowercase().contains(q) ||
                         item.card.nuanceVi.lowercase().contains(q) ||
                         item.card.exampleEn.lowercase().contains(q) ||
                         item.card.exampleVi.lowercase().contains(q)
-                    matchesTag && matchesQuery
+                    matchesType && matchesTag && matchesQuery
                 }
             }
             val selectedCard = ui.selectedVaultCardId?.let { repo.cardsById[it] }
             VaultUiState(
                 searchQuery = ui.vaultQuery,
                 selectedTag = selectedTag,
+                cardTypeFilter = typeFilter,
                 availableTags = repo.allTags,
                 cards = filteredCards,
                 totalCount = repo.cards.size,
@@ -563,11 +637,12 @@ class NuanceViewModel(
             // Reuse the shared derivedRepo StateFlow so Room/DataStore observers are not duplicated.
             derivedRepo.filterNotNull().collect { repo ->
                 val ui = reviewTransient.value
+                val activeSelection = if (ui.reviewMode.isWritingTrack) repo.writingSelection else repo.selection
                 if (_selectedTab.value == 1 &&
-                    ui.reviewMode == ReviewTabMode.LEARN &&
+                    ui.reviewMode.isLearnFlow &&
                     ui.learn.phase == LearnPhase.IDLE &&
                     !autoLearnAttemptedForCurrentVisit &&
-                    repo.selection.nextBatch.isNotEmpty()
+                    activeSelection.nextBatch.isNotEmpty()
                 ) {
                     autoLearnAttemptedForCurrentVisit = true
                     startLearnSession()
@@ -586,13 +661,17 @@ class NuanceViewModel(
         if (prevTab != clamped) {
             _selectedTab.value = clamped
         }
-        if (clamped == 1 && reviewTransient.value.reviewMode == ReviewTabMode.LEARN) {
+        if (clamped == 1 && reviewTransient.value.reviewMode.isLearnFlow) {
             val phase = reviewTransient.value.learn.phase
+            val isWriting = reviewTransient.value.reviewMode.isWritingTrack
+            val nextBatch = if (isWriting) {
+                derivedRepo.value?.writingSelection?.nextBatch
+            } else {
+                derivedRepo.value?.selection?.nextBatch
+            }
             if (phase == LearnPhase.IDLE) {
                 startLearnSession()
-            } else if (phase == LearnPhase.SUMMARY &&
-                derivedRepo.value?.selection?.nextBatch?.isNotEmpty() == true
-            ) {
+            } else if (phase == LearnPhase.SUMMARY && nextBatch?.isNotEmpty() == true) {
                 startLearnSession(forceReload = true)
             }
         }
@@ -677,33 +756,48 @@ class NuanceViewModel(
 
     fun setReviewMode(mode: ReviewTabMode) {
         repository.stopAudio()
-        val cancelingLoad = mode != ReviewTabMode.LEARN &&
+        val prevMode = reviewTransient.value.reviewMode
+        val switchedTrack = prevMode.isWritingTrack != mode.isWritingTrack
+        val cancelingLoad = (!mode.isLearnFlow || switchedTrack) &&
             reviewTransient.value.learn.phase == LearnPhase.LOADING
-        if (cancelingLoad) {
+        if (cancelingLoad || switchedTrack) {
             learnSessionGeneration += 1
             learnLoadJob?.cancel()
             learnLoadJob = null
             isLearnRequestInFlight = false
+            isCommittingLearnOutcome = false
         }
         reviewTransient.update {
+            val nextLearn = when {
+                switchedTrack -> LearnSessionUiState(
+                    phase = LearnPhase.IDLE,
+                    accent = it.learn.accent,
+                    audioMutedForSession = it.learn.audioMutedForSession,
+                )
+                cancelingLoad && it.learn.phase == LearnPhase.LOADING -> it.learn.copy(phase = LearnPhase.IDLE)
+                else -> it.learn
+            }
             it.copy(
                 reviewMode = mode,
                 isAnswerRevealed = false,
                 applyError = null,
                 overrideReviewCardId = if (mode == ReviewTabMode.APPLY) it.overrideReviewCardId else null,
-                learn = if (cancelingLoad && it.learn.phase == LearnPhase.LOADING) {
-                    it.learn.copy(phase = LearnPhase.IDLE)
-                } else {
-                    it.learn
-                },
+                learn = nextLearn,
             )
         }
-        if (mode == ReviewTabMode.LEARN && reviewTransient.value.learn.phase == LearnPhase.IDLE) {
+        if (mode.isLearnFlow && reviewTransient.value.learn.phase == LearnPhase.IDLE) {
             startLearnSession()
         }
     }
 
-    fun startLearnSession(forceReload: Boolean = false) {
+    fun revealBlindFrameHint() {
+        reviewTransient.update {
+            if (it.learn.outcome != null) it
+            else it.copy(learn = it.learn.copy(frameHintRevealed = true))
+        }
+    }
+
+    fun startLearnSession(forceReload: Boolean = false, practiceAllFrames: Boolean = false) {
         if (isLearnRequestInFlight) return
         val repo = derivedRepo.value ?: return
         val currentPhase = reviewTransient.value.learn.phase
@@ -711,13 +805,31 @@ class NuanceViewModel(
             return
         }
 
-        val selection = DailyReviewSelector.select(
-            cards = repo.cards,
-            reviewedTodayCardIds = repo.reviewedTodayIds,
-            dailyCap = repo.settings.dailyCap,
-            now = Instant.now(),
-        )
-        val batch = selection.nextBatch
+        val isWriting = reviewTransient.value.reviewMode.isWritingTrack
+        val batch: List<CardWithFsrs> = if (isWriting) {
+            val dueSelection = DailyReviewSelector.select(
+                cards = repo.cards.filter { CardType.fromApiValue(it.card.cardType) == CardType.FRAME },
+                reviewedTodayCardIds = repo.reviewedTodayIds,
+                dailyCap = repo.settings.dailyCap,
+                now = Instant.now(),
+            )
+            if (dueSelection.nextBatch.isNotEmpty() || !practiceAllFrames) {
+                dueSelection.nextBatch
+            } else {
+                repo.cards
+                    .filter { CardType.fromApiValue(it.card.cardType) == CardType.FRAME }
+                    .sortedBy { it.fsrsState?.dueAt ?: "" }
+                    .take(DailyReviewSelector.LEARN_BATCH_SIZE)
+            }
+        } else {
+            DailyReviewSelector.select(
+                cards = repo.cards.filter { CardType.fromApiValue(it.card.cardType) == CardType.VOCAB },
+                reviewedTodayCardIds = repo.reviewedTodayIds,
+                dailyCap = repo.settings.dailyCap,
+                now = Instant.now(),
+            ).nextBatch
+        }
+
         if (batch.isEmpty()) {
             reviewTransient.update {
                 it.copy(
@@ -734,14 +846,14 @@ class NuanceViewModel(
         val requestGen = ++learnSessionGeneration
         isCommittingLearnOutcome = false
         isLearnRequestInFlight = true
-        val audioEnabled = !reviewTransient.value.learn.audioMutedForSession
+        val audioEnabled = if (isWriting) false else !reviewTransient.value.learn.audioMutedForSession
         val cardById = batch.associateBy { it.card.id }
         reviewTransient.update {
             it.copy(
                 learn = LearnSessionUiState(
                     phase = LearnPhase.LOADING,
                     accent = repo.settings.preferredAccent,
-                    audioMutedForSession = !audioEnabled,
+                    audioMutedForSession = if (isWriting) it.learn.audioMutedForSession else !audioEnabled,
                 ),
             )
         }
@@ -783,7 +895,7 @@ class NuanceViewModel(
                                         queue = entries,
                                         currentIndex = 0,
                                         totalInitialCards = entries.size,
-                                        audioMutedForSession = !audioEnabled,
+                                        audioMutedForSession = if (isWriting) it.learn.audioMutedForSession else !audioEnabled,
                                     ),
                                 )
                             }
@@ -964,6 +1076,7 @@ class NuanceViewModel(
 
         val sessionGen = learnSessionGeneration
         val entryIndex = learn.currentIndex
+        val usedFramePeek = learn.frameHintRevealed && entry.effectiveType == LearnExerciseType.BLIND_FRAME_APPLY
         reviewTransient.update {
             it.copy(learn = it.learn.copy(isEvaluatingApply = true, applyError = null))
         }
@@ -977,6 +1090,8 @@ class NuanceViewModel(
                 register = entry.card.card.register,
                 registerLevel = entry.card.card.registerLevel,
                 nuanceVi = entry.card.card.nuanceVi,
+                cardType = CardType.fromApiValue(entry.card.card.cardType),
+                exerciseType = entry.effectiveType,
             )
                 .onSuccess { feedback ->
                     if (learnSessionGeneration != sessionGen ||
@@ -985,10 +1100,11 @@ class NuanceViewModel(
                         return@onSuccess
                     }
                     val rating = TypingEvaluator.autoGrade(
-                        exerciseType = LearnExerciseType.CONTEXTUAL_APPLY,
+                        exerciseType = entry.effectiveType,
                         isCorrect = feedback.score >= 5.0,
                         applyScore = feedback.score,
                         aiRecommendedRating = feedback.recommendedRating,
+                        usedFramePeek = usedFramePeek,
                     )
                     reviewTransient.update { it.copy(learn = it.learn.copy(isEvaluatingApply = false)) }
                     finalizeLearnEntry(
@@ -1040,10 +1156,15 @@ class NuanceViewModel(
         viewModelScope.launch {
             try {
                 val fsrsMode = when (entry.effectiveType) {
-                    LearnExerciseType.CONTEXTUAL_APPLY -> "apply"
+                    LearnExerciseType.CONTEXTUAL_APPLY,
+                    LearnExerciseType.GUIDED_FRAME_APPLY,
+                    LearnExerciseType.BLIND_FRAME_APPLY,
+                    -> "apply"
                     LearnExerciseType.LISTEN_CHOICE -> "recall"
                     else -> "cloze"
                 }
+                val usedFramePeek = currentLearn.frameHintRevealed &&
+                    entry.effectiveType == LearnExerciseType.BLIND_FRAME_APPLY
 
                 if (!entry.isRetry) {
                     val now = Instant.now()
@@ -1111,6 +1232,7 @@ class NuanceViewModel(
                                     intervalPreviews = previews,
                                     transition = committed.transition,
                                     isRetry = false,
+                                    usedFramePeek = usedFramePeek,
                                     committedReview = committed,
                                 ),
                             ),
@@ -1125,7 +1247,11 @@ class NuanceViewModel(
                         }
                         val updatedQueue = if (!isCorrect) {
                             learn.queue + entry.copy(
-                                effectiveType = LearnExerciseType.GUIDED_CLOZE,
+                                effectiveType = if (CardType.fromApiValue(entry.card.card.cardType) == CardType.FRAME) {
+                                    LearnExerciseType.FRAME_CLOZE
+                                } else {
+                                    LearnExerciseType.GUIDED_CLOZE
+                                },
                                 isRetry = true,
                             )
                         } else {
@@ -1143,6 +1269,7 @@ class NuanceViewModel(
                                     rating = rating,
                                     nextIntervalLabel = "Đã ghi nhận ở lượt đầu",
                                     isRetry = true,
+                                    usedFramePeek = usedFramePeek,
                                 ),
                             ),
                         )
@@ -1354,6 +1481,7 @@ class NuanceViewModel(
                         grammarRetryPrompt = null,
                         applySentence = "",
                         applyError = null,
+                        frameHintRevealed = false,
                     ),
                 )
             }
@@ -1372,6 +1500,7 @@ class NuanceViewModel(
                     grammarRetryPrompt = null,
                     applySentence = "",
                     applyError = null,
+                    frameHintRevealed = false,
                 ),
             )
         }
@@ -1475,6 +1604,104 @@ class NuanceViewModel(
 
     fun selectVaultTag(tag: String?) {
         vaultTransient.update { it.copy(vaultTag = if (it.vaultTag == tag) null else tag) }
+    }
+
+    fun selectVaultCardType(filter: CardTypeFilter) {
+        vaultTransient.update { it.copy(cardTypeFilter = filter) }
+    }
+
+    fun openAddWritingSheet() {
+        _addWritingState.update { it.copy(isOpen = true, extractError = null) }
+    }
+
+    fun closeAddWritingSheet() {
+        _addWritingState.update { it.copy(isOpen = false) }
+    }
+
+    fun updateAddWritingInput(text: String) {
+        _addWritingState.update { it.copy(rawInput = text, extractError = null) }
+    }
+
+    fun updateAddWritingContextHint(text: String) {
+        _addWritingState.update { it.copy(contextHint = text) }
+    }
+
+    fun extractWritingFrames() {
+        val state = _addWritingState.value
+        val input = state.rawInput.trim()
+        if (input.isEmpty() || state.isExtracting) return
+        _addWritingState.update { it.copy(isExtracting = true, extractError = null) }
+        viewModelScope.launch {
+            repository.extractFrames(input, state.contextHint)
+                .onSuccess { response ->
+                    val drafts = response.frames.mapIndexed { idx, frame ->
+                        EditableExtractedFrame(
+                            id = "${System.currentTimeMillis()}-$idx",
+                            selected = true,
+                            frame = frame,
+                        )
+                    }
+                    _addWritingState.update {
+                        it.copy(isExtracting = false, drafts = drafts, extractError = null)
+                    }
+                }
+                .onFailure { err ->
+                    _addWritingState.update {
+                        it.copy(
+                            isExtracting = false,
+                            extractError = err.message ?: "Chưa tách được khung câu. Thử lại hoặc nhập tay nhé.",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun toggleExtractedFrameSelection(id: String) {
+        _addWritingState.update { cur ->
+            cur.copy(
+                drafts = cur.drafts.map { item ->
+                    if (item.id == id) item.copy(selected = !item.selected) else item
+                },
+            )
+        }
+    }
+
+    fun updateExtractedFrame(id: String, updater: (ExtractedFrame) -> ExtractedFrame) {
+        _addWritingState.update { cur ->
+            cur.copy(
+                drafts = cur.drafts.map { item ->
+                    if (item.id == id) item.copy(frame = updater(item.frame)) else item
+                },
+            )
+        }
+    }
+
+    fun saveSelectedWritingFrames() {
+        val state = _addWritingState.value
+        val frames = state.drafts
+            .filter { it.selected && it.frame.frame.isNotBlank() }
+            .map { it.frame }
+        if (frames.isEmpty()) return
+        viewModelScope.launch {
+            val saved = repository.saveFrames(frames, sourceQuery = state.rawInput)
+            _addWritingState.value = AddWritingFrameUiState(isOpen = false)
+            _snackbarState.value = SnackbarUiState(
+                message = "Đã lưu ${saved.size} khung câu Writing",
+                undoDeletedCardId = null,
+            )
+        }
+    }
+
+    fun saveManualWritingFrame(frame: ExtractedFrame) {
+        if (frame.frame.isBlank() || frame.functionVi.isBlank()) return
+        viewModelScope.launch {
+            repository.saveFrames(listOf(frame), sourceQuery = null)
+            _addWritingState.value = AddWritingFrameUiState(isOpen = false)
+            _snackbarState.value = SnackbarUiState(
+                message = "Đã lưu khung câu Writing",
+                undoDeletedCardId = null,
+            )
+        }
     }
 
     fun openVaultCard(cardId: String?) {

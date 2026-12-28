@@ -288,4 +288,20 @@ struct DTOCodingTests {
         let roundTripped = try decoder.decode(ReviewLogRecord.self, from: try encoder.encode(log))
         #expect(roundTripped.exerciseType == "guided_cloze")
     }
+
+    @Test func cardTypeDefaultsToVocabAndFrameExtractDecodes() throws {
+        let legacyCardJSON = """
+        {"id":"c1","term":"push back","ipa":"/pʊʃ bæk/","partOfSpeech":"phrasal verb","register":"Work","nuanceVi":"Dời lịch","exampleEn":"Push it back.","exampleVi":"Dời lại đi.","clozePrompt":"______ it back.","cueVi":"Dời lịch","tags":["Work"],"createdAt":"2026-12-27T00:00:00Z","updatedAt":"2026-12-27T00:00:00Z"}
+        """.data(using: .utf8)!
+        let decodedCard = try decoder.decode(CardRecord.self, from: legacyCardJSON)
+        #expect(decodedCard.cardType == .vocab)
+
+        let frameJSON = """
+        {"frames":[{"frame":"A ranked first at X%, followed by B (Y%) and C (Z%).","functionVi":"Xếp hạng nối tiếp 3 đối tượng","category":"Task 1 · So sánh","register":"Học thuật / Writing","registerLevel":5,"nuanceVi":"Dùng dấu phẩy trước followed by.","exampleEn":"Norway ranked first at 82%, followed by Sweden (54%) and Germany (30%).","exampleVi":"Na Uy dẫn đầu với 82%...","clozePrompt":"Norway ranked first at 82%, ______ Sweden (54%) and Germany (30%).","suggestedTags":["Writing","Task1"]}]}
+        """.data(using: .utf8)!
+        let extracted = try decoder.decode(FrameExtractResponse.self, from: frameJSON)
+        #expect(extracted.frames.count == 1)
+        #expect(extracted.frames[0].registerLevel == 5)
+        #expect(extracted.frames[0].suggestedTags == ["Writing", "Task1"])
+    }
 }
