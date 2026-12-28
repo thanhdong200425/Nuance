@@ -6,22 +6,25 @@ enum NotificationService {
     static let reminderIdentifier = "nuance.daily-review-reminder"
     static let dueThresholdIdentifier = "nuance.due-threshold-reminder"
     private static let lastDueAlertAtKey = "nuance.lastDueAlertAt"
+    private static let scheduledDueAlertAtKey = "nuance.scheduledDueAlertAt"
 
     /// `UNUserNotificationCenter.current()` aborts a SwiftPM executable that is not inside an app bundle.
     static var isAvailable: Bool {
         Bundle.main.bundleIdentifier != nil && DebugOverrides.current == nil
     }
 
-    static func getLastDueAlertAt() -> Date? {
-        UserDefaults.standard.object(forKey: lastDueAlertAtKey) as? Date
-    }
-
-    static func setLastDueAlertAt(_ date: Date?) {
-        if let date {
-            UserDefaults.standard.set(date, forKey: lastDueAlertAtKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: lastDueAlertAtKey)
+    /// Call before rescheduling: a pre-scheduled alert whose time has passed counts as the last alert.
+    static func resolveLastDueAlertAt(now: Date) -> Date? {
+        let defaults = UserDefaults.standard
+        let lastAlertAt = DueNotificationEvaluator.effectiveLastAlertAt(
+            recorded: defaults.object(forKey: lastDueAlertAtKey) as? Date,
+            scheduled: defaults.object(forKey: scheduledDueAlertAtKey) as? Date,
+            now: now
+        )
+        if let lastAlertAt {
+            defaults.set(lastAlertAt, forKey: lastDueAlertAtKey)
         }
+        return lastAlertAt
     }
 
     static func requestAuthorization() async -> Bool {
@@ -37,15 +40,13 @@ enum NotificationService {
         enabled: Bool,
         hour: Int,
         minute: Int,
-        vocabDue: Int,
-        writingDue: Int,
+        breakdown: DueBreakdown,
         dailyCap: Int
     ) async {
         guard isAvailable else { return }
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [reminderIdentifier])
 
-        let breakdown = DueBreakdown(vocabDue: vocabDue, writingDue: writingDue)
         guard enabled, breakdown.totalDue > 0 else { return }
 
         let content = UNMutableNotificationContent()
@@ -65,12 +66,15 @@ enum NotificationService {
         enabled: Bool,
         decision: DueAlertDecision,
         cards: [DueNotificationCard],
+        logs: [ReviewQueueLog],
+        dailyCap: Int,
         now: Date = .now,
         isAppActive: Bool
     ) async {
         guard isAvailable else { return }
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [dueThresholdIdentifier])
+        UserDefaults.standard.removeObject(forKey: scheduledDueAlertAtKey)
 
         if !decision.breakdown.exceedsThreshold {
             center.removeDeliveredNotifications(withIdentifiers: [dueThresholdIdentifier])
@@ -79,15 +83,10 @@ enum NotificationService {
         guard enabled else { return }
 
         if decision.shouldNotifyNow && !isAppActive {
-            let content = UNMutableNotificationContent()
-            content.title = DueNotificationEvaluator.formatAlertTitle(decision.breakdown)
-            content.body = DueNotificationEvaluator.formatAlertBody(decision.breakdown)
-            content.sound = .default
-
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)
-            let request = UNNotificationRequest(identifier: dueThresholdIdentifier, content: content, trigger: trigger)
-            try? await center.add(request)
-            setLastDueAlertAt(now)
+            if await addDueThresholdAlert(decision.breakdown, trigger: trigger) {
+                UserDefaults.standard.set(now, forKey: lastDueAlertAtKey)
+            }
             return
         }
 
@@ -96,19 +95,33 @@ enum NotificationService {
             : decision.nextCheckAt
 
         guard let scheduledDate = triggerDate else { return }
-        let projectedBreakdown = decision.breakdown.exceedsThreshold
-            ? decision.breakdown
-            : DueNotificationEvaluator.countDue(cards: cards, now: scheduledDate)
+        let projectedBreakdown = DueNotificationEvaluator.countDue(
+            cards: cards,
+            logs: logs,
+            dailyCap: dailyCap,
+            now: scheduledDate
+        )
         guard projectedBreakdown.exceedsThreshold else { return }
-
-        let content = UNMutableNotificationContent()
-        content.title = DueNotificationEvaluator.formatAlertTitle(projectedBreakdown)
-        content.body = DueNotificationEvaluator.formatAlertBody(projectedBreakdown)
-        content.sound = .default
 
         let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: scheduledDate)
         let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+        if await addDueThresholdAlert(projectedBreakdown, trigger: trigger) {
+            UserDefaults.standard.set(scheduledDate, forKey: scheduledDueAlertAtKey)
+        }
+    }
+
+    private static func addDueThresholdAlert(_ breakdown: DueBreakdown, trigger: UNNotificationTrigger) async -> Bool {
+        let content = UNMutableNotificationContent()
+        content.title = DueNotificationEvaluator.formatAlertTitle(breakdown)
+        content.body = DueNotificationEvaluator.formatAlertBody(breakdown)
+        content.sound = .default
+
         let request = UNNotificationRequest(identifier: dueThresholdIdentifier, content: content, trigger: trigger)
-        try? await center.add(request)
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+            return true
+        } catch {
+            return false
+        }
     }
 }

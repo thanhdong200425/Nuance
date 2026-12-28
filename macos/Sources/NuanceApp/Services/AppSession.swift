@@ -1338,32 +1338,40 @@ final class AppSession {
             uniquingKeysWith: { first, _ in first }
         )
         let notificationCards = cards.compactMap { card -> DueNotificationCard? in
-            guard card.deletedAt == nil else { return nil }
-            let dueAt = stateByID[card.id]?.dueAt ?? .distantPast
+            guard let state = stateByID[card.id] else { return nil }
             return DueNotificationCard(
                 id: card.id,
                 cardType: card.kind,
-                dueAt: dueAt,
+                dueAt: state.dueAt,
+                state: FsrsCardState(rawValue: state.state) ?? .new,
                 deletedAt: card.deletedAt
             )
         }
+        let startOfToday = Calendar.current.startOfDay(for: now)
+        let todayLogs = (try? context.fetch(
+            FetchDescriptor<ReviewLogEntity>(predicate: #Predicate { $0.reviewedAt >= startOfToday })
+        )) ?? []
+        let queueLogs = todayLogs.map { ReviewQueueLog(cardId: $0.cardId, reviewedAt: $0.reviewedAt) }
         let decision = DueNotificationEvaluator.evaluate(
             cards: notificationCards,
+            logs: queueLogs,
+            dailyCap: settings.dailyCardCap,
             now: now,
-            lastAlertAt: NotificationService.getLastDueAlertAt()
+            lastAlertAt: NotificationService.resolveLastDueAlertAt(now: now)
         )
         await NotificationService.scheduleDailyReminder(
             enabled: settings.reminderEnabled,
             hour: settings.reminderHour,
             minute: settings.reminderMinute,
-            vocabDue: vocabReviewQueue.count,
-            writingDue: writingReviewQueue.count,
+            breakdown: decision.breakdown,
             dailyCap: settings.dailyCardCap
         )
         await NotificationService.scheduleDueThresholdReminder(
             enabled: settings.reminderEnabled,
             decision: decision,
             cards: notificationCards,
+            logs: queueLogs,
+            dailyCap: settings.dailyCardCap,
             now: now,
             isAppActive: NSApp.isActive
         )
