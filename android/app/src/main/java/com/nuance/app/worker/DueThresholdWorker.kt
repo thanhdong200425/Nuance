@@ -16,7 +16,9 @@ import androidx.work.WorkerParameters
 import com.nuance.app.MainActivity
 import com.nuance.app.NuanceApplication
 import com.nuance.app.R
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.time.Instant
 
 class DueThresholdWorker(
@@ -42,23 +44,20 @@ class DueThresholdWorker(
         }
 
         if (inputData.getBoolean(KEY_SYNC_FIRST, false) && container.tokenStore.hasToken.first()) {
-            runCatching { container.repository.syncNow() }
+            runCatching { container.repository.syncNow(refreshDueSchedule = false) }
         }
 
-        val allCards = container.dao.getActiveCardsWithFsrs()
-        val lastAlertAt = container.settingsStore.getLastDueAlertAt()
         val now = Instant.now()
-        val decision = DueNotificationEvaluator.evaluate(
-            cards = allCards,
-            now = now,
-            lastAlertAt = lastAlertAt,
-        )
+        val decision = container.repository.evaluateDueAlert(now)
 
         if (!decision.breakdown.exceedsThreshold) {
             ReminderScheduler.cancelDueThresholdNotification(applicationContext)
         } else if (decision.shouldNotifyNow && canPostNotifications()) {
-            postThresholdNotification(decision.breakdown)
-            container.settingsStore.setLastDueAlertAt(now)
+            // Another caller may replace this work at any time; the alert and its cooldown must land together.
+            withContext(NonCancellable) {
+                container.settingsStore.setLastDueAlertAt(now)
+                postThresholdNotification(decision.breakdown)
+            }
         }
 
         ReminderScheduler.scheduleDueThresholdAt(

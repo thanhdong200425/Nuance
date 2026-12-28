@@ -16,9 +16,6 @@ import androidx.work.WorkerParameters
 import com.nuance.app.MainActivity
 import com.nuance.app.NuanceApplication
 import com.nuance.app.R
-import com.nuance.app.data.learn.DailyReviewSelector
-import com.nuance.app.data.model.CardType
-import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -41,28 +38,11 @@ class ReviewReminderWorker(
                     .toInstant()
                     .toString()
 
-                val allCards = container.dao.getActiveCardsWithFsrs()
-                val reviewedTodayIds = container.dao.observeReviewedCardIdsSince(startOfDay).first().toSet()
-                val vocabCards = allCards.filter { CardType.fromApiValue(it.card.cardType) == CardType.VOCAB }
-                val frameCards = allCards.filter { CardType.fromApiValue(it.card.cardType) == CardType.FRAME }
-                val vocabIds = vocabCards.map { it.card.id }.toSet()
-                val frameIds = frameCards.map { it.card.id }.toSet()
-
-                val vocabSelection = DailyReviewSelector.select(
-                    cards = vocabCards,
-                    reviewedTodayCardIds = reviewedTodayIds.filter { it in vocabIds }.toSet(),
+                val breakdown = DueNotificationEvaluator.countDue(
+                    cards = container.dao.getActiveCardsWithFsrs(),
+                    reviewedTodayCardIds = container.dao.getReviewedCardIdsSince(startOfDay).toSet(),
                     dailyCap = settings.dailyCap,
                     now = now,
-                )
-                val writingSelection = DailyReviewSelector.select(
-                    cards = frameCards,
-                    reviewedTodayCardIds = reviewedTodayIds.filter { it in frameIds }.toSet(),
-                    dailyCap = settings.dailyCap,
-                    now = now,
-                )
-                val breakdown = DueBreakdown(
-                    vocabDue = vocabSelection.dueCardsForToday.size,
-                    writingDue = writingSelection.dueCardsForToday.size,
                 )
 
                 if (breakdown.totalDue > 0 && canPostNotifications()) {

@@ -53,7 +53,7 @@ class NuanceApplication : Application() {
                 context = this@NuanceApplication,
                 enabled = s.reminderEnabled,
             )
-            container.repository.refreshDueNotificationSchedule()
+            container.repository.refreshDueNotificationSchedule(replaceExisting = false)
         }
     }
 }

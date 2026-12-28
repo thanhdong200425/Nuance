@@ -1,5 +1,6 @@
 package com.nuance.app.worker
 
+import com.nuance.app.data.learn.DailyReviewSelector
 import com.nuance.app.data.local.CardWithFsrs
 import com.nuance.app.data.model.CardType
 import java.time.Duration
@@ -29,48 +30,72 @@ object DueNotificationEvaluator {
     const val QUIET_START_HOUR = 22
     const val QUIET_END_HOUR = 7
 
+    /**
+     * Counts the cards the Review tab would actually offer at [now]: each track applies its own daily
+     * cap, so cards beyond today's quota never trigger an alert the user cannot act on.
+     */
     fun countDue(
         cards: List<CardWithFsrs>,
+        reviewedTodayCardIds: Set<String>,
+        dailyCap: Int,
         now: Instant,
     ): DueBreakdown {
-        var vocabDue = 0
-        var writingDue = 0
+        val (writingCards, vocabCards) = cards
+            .filter { it.card.deletedAt == null }
+            .partition { CardType.fromApiValue(it.card.cardType) == CardType.FRAME }
 
-        for (item in cards) {
-            if (item.card.deletedAt != null) continue
-            val isDue = item.fsrsState?.dueAt
-                ?.let { raw -> runCatching { !Instant.parse(raw).isAfter(now) }.getOrDefault(true) }
-                ?: true
-            if (!isDue) continue
-
-            if (CardType.fromApiValue(item.card.cardType) == CardType.FRAME) {
-                writingDue += 1
-            } else {
-                vocabDue += 1
-            }
+        fun offeredCount(track: List<CardWithFsrs>): Int {
+            val trackIds = track.mapTo(HashSet()) { it.card.id }
+            return DailyReviewSelector.select(
+                cards = track,
+                reviewedTodayCardIds = reviewedTodayCardIds.filterTo(HashSet()) { it in trackIds },
+                dailyCap = dailyCap,
+                now = now,
+            ).dueCardsForToday.size
         }
 
-        return DueBreakdown(vocabDue = vocabDue, writingDue = writingDue)
+        return DueBreakdown(
+            vocabDue = offeredCount(vocabCards),
+            writingDue = offeredCount(writingCards),
+        )
     }
 
     fun nextThresholdCrossingAt(
         cards: List<CardWithFsrs>,
+        reviewedTodayCardIds: Set<String>,
+        dailyCap: Int,
         now: Instant,
+        zoneId: ZoneId = ZoneId.systemDefault(),
     ): Instant? {
-        val dueTimes = cards
-            .asSequence()
-            .filter { it.card.deletedAt == null }
-            .map { item ->
-                item.fsrsState?.dueAt
-                    ?.let { raw -> runCatching { Instant.parse(raw) }.getOrNull() }
-                    ?: now
-            }
-            .sorted()
-            .toList()
+        val nextMidnight = now.atZone(zoneId).toLocalDate().plusDays(1).atStartOfDay(zoneId).toInstant()
 
-        if (dueTimes.size <= DUE_THRESHOLD) return null
-        val sixthDue = dueTimes[DUE_THRESHOLD]
-        return if (sixthDue.isAfter(now)) sixthDue else now
+        fun exceedsAt(instant: Instant): Boolean = countDue(
+            cards = cards,
+            reviewedTodayCardIds = if (instant.isBefore(nextMidnight)) reviewedTodayCardIds else emptySet(),
+            dailyCap = dailyCap,
+            now = instant,
+        ).exceedsThreshold
+
+        // Without new reviews the count only grows between two quota resets, so it can be bisected.
+        fun firstExceeding(candidates: List<Instant>): Instant? {
+            if (candidates.isEmpty() || !exceedsAt(candidates.last())) return null
+            var low = 0
+            var high = candidates.lastIndex
+            while (low < high) {
+                val mid = (low + high) / 2
+                if (exceedsAt(candidates[mid])) high = mid else low = mid + 1
+            }
+            return candidates[low]
+        }
+
+        if (exceedsAt(now)) return now
+        val (today, later) = cards
+            .mapNotNull { item -> item.fsrsState?.dueAt?.let { runCatching { Instant.parse(it) }.getOrNull() } }
+            .filter { it.isAfter(now) }
+            .distinct()
+            .sorted()
+            .partition { it.isBefore(nextMidnight) }
+        return firstExceeding(today) ?: firstExceeding(listOf(nextMidnight) + later)
     }
 
     fun adjustForQuietHours(
@@ -94,13 +119,18 @@ object DueNotificationEvaluator {
 
     fun evaluate(
         cards: List<CardWithFsrs>,
+        reviewedTodayCardIds: Set<String>,
+        dailyCap: Int,
         now: Instant,
         lastAlertAt: Instant?,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): DueAlertDecision {
-        val breakdown = countDue(cards, now)
+        val breakdown = countDue(cards, reviewedTodayCardIds, dailyCap, now)
+        val cooldownUntil = lastAlertAt?.plus(Duration.ofHours(COOLDOWN_HOURS))
         if (!breakdown.exceedsThreshold) {
-            val nextCheck = nextThresholdCrossingAt(cards, now)?.let { adjustForQuietHours(it, zoneId) }
+            val nextCheck = nextThresholdCrossingAt(cards, reviewedTodayCardIds, dailyCap, now, zoneId)
+                ?.let { crossing -> if (cooldownUntil != null) maxOf(crossing, cooldownUntil) else crossing }
+                ?.let { adjustForQuietHours(it, zoneId) }
             return DueAlertDecision(
                 breakdown = breakdown,
                 shouldNotifyNow = false,
@@ -110,7 +140,6 @@ object DueNotificationEvaluator {
 
         val zonedNow = now.atZone(zoneId)
         val inQuietHours = zonedNow.hour >= QUIET_START_HOUR || zonedNow.hour < QUIET_END_HOUR
-        val cooldownUntil = lastAlertAt?.plus(Duration.ofHours(COOLDOWN_HOURS))
         val cooldownActive = cooldownUntil != null && now.isBefore(cooldownUntil)
 
         return if (!inQuietHours && !cooldownActive) {

@@ -76,10 +76,15 @@ object ReminderScheduler {
         )
     }
 
+    /**
+     * @param replaceExisting pass `false` when nothing has changed (e.g. process start). WorkManager may
+     * have started this process precisely to run the pending check, and `REPLACE` would cancel it.
+     */
     fun scheduleDueThresholdAt(
         context: Context,
         enabled: Boolean,
         triggerAt: Instant?,
+        replaceExisting: Boolean = true,
     ) {
         val wm = runCatching { WorkManager.getInstance(context) }.getOrNull() ?: return
         if (!enabled || triggerAt == null) {
@@ -95,7 +100,7 @@ object ReminderScheduler {
 
         wm.enqueueUniqueWork(
             WORK_DUE_THRESHOLD_EXACT,
-            ExistingWorkPolicy.REPLACE,
+            if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
             request,
         )
     }

@@ -37,6 +37,7 @@ import com.nuance.app.data.model.MasteryStage
 import com.nuance.app.data.model.SyncRequest
 import com.nuance.app.data.model.ThemeMode
 import com.nuance.app.data.remote.NuanceApiClient
+import com.nuance.app.worker.DueAlertDecision
 import com.nuance.app.worker.DueNotificationEvaluator
 import com.nuance.app.worker.ReminderScheduler
 import kotlinx.coroutines.CoroutineScope
@@ -84,11 +85,16 @@ class NuanceRepository(
     private val tokenStore: SecureTokenStore,
     private val audioPlayer: AudioPlayerManager,
     private val onSyncEnqueued: () -> Unit = { ReminderScheduler.enqueueSync(context) },
-    private val onDueScheduleChanged: (enabled: Boolean, nextCheckAt: Instant?, exceedsThreshold: Boolean) -> Unit = { enabled, nextCheckAt, exceedsThreshold ->
+    private val onDueScheduleChanged: (
+        enabled: Boolean,
+        nextCheckAt: Instant?,
+        exceedsThreshold: Boolean,
+        replaceExisting: Boolean,
+    ) -> Unit = { enabled, nextCheckAt, exceedsThreshold, replaceExisting ->
         if (!exceedsThreshold) {
             ReminderScheduler.cancelDueThresholdNotification(context)
         }
-        ReminderScheduler.scheduleDueThresholdAt(context, enabled, nextCheckAt)
+        ReminderScheduler.scheduleDueThresholdAt(context, enabled, nextCheckAt, replaceExisting)
     },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -494,7 +500,11 @@ class NuanceRepository(
             apiClient.checkHealth(baseUrl)
         }
 
-    suspend fun syncNow(): Result<SyncSummary> = runCatching {
+    /**
+     * @param refreshDueSchedule pass `false` from the due-threshold worker: refreshing replaces that
+     * worker's own unique work and would cancel it mid-run.
+     */
+    suspend fun syncNow(refreshDueSchedule: Boolean = true): Result<SyncSummary> = runCatching {
         val s = settingsStore.current()
         val token = tokenStore.getToken()
         val since = s.lastSyncAt
@@ -528,7 +538,7 @@ class NuanceRepository(
         }
 
         settingsStore.updateLastSyncAt(response.serverTime)
-        refreshDueNotificationSchedule()
+        if (refreshDueSchedule) refreshDueNotificationSchedule()
         SyncSummary(
             serverTime = response.serverTime,
             pushedCards = localCards.size,
@@ -551,16 +561,23 @@ class NuanceRepository(
         refreshDueNotificationSchedule()
     }
 
-    suspend fun refreshDueNotificationSchedule() {
-        val settings = settingsStore.current()
-        val allCards = dao.getActiveCardsWithFsrs()
-        val lastAlertAt = settingsStore.getLastDueAlertAt()
-        val now = Instant.now()
-        val decision = DueNotificationEvaluator.evaluate(
-            cards = allCards,
+    suspend fun evaluateDueAlert(now: Instant = Instant.now()): DueAlertDecision {
+        val zoneId = ZoneId.systemDefault()
+        val startOfDay = now.atZone(zoneId).toLocalDate().atStartOfDay(zoneId).toInstant()
+        return DueNotificationEvaluator.evaluate(
+            cards = dao.getActiveCardsWithFsrs(),
+            reviewedTodayCardIds = dao.getReviewedCardIdsSince(startOfDay.toString()).toSet(),
+            dailyCap = settingsStore.current().dailyCap,
             now = now,
-            lastAlertAt = lastAlertAt,
+            lastAlertAt = settingsStore.getLastDueAlertAt(),
+            zoneId = zoneId,
         )
+    }
+
+    suspend fun refreshDueNotificationSchedule(replaceExisting: Boolean = true) {
+        val settings = settingsStore.current()
+        val now = Instant.now()
+        val decision = evaluateDueAlert(now)
         val scheduledTarget = if (decision.shouldNotifyNow) {
             DueNotificationEvaluator.adjustForQuietHours(
                 target = now.plus(Duration.ofMinutes(15)),
@@ -573,6 +590,7 @@ class NuanceRepository(
             settings.reminderEnabled,
             scheduledTarget,
             decision.breakdown.exceedsThreshold,
+            replaceExisting,
         )
     }
 }
