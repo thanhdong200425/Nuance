@@ -4,7 +4,8 @@ import SwiftUI
 struct ApplyModeView: View {
     let card: CardEntity
     let fsrsState: FsrsStateEntity?
-    var onFinished: () -> Void
+    var onCancel: (() -> Void)? = nil
+    var onRated: () -> Void
 
     @Environment(AppSession.self) private var session
     @FocusState private var isEditorFocused: Bool
@@ -20,7 +21,7 @@ struct ApplyModeView: View {
         ScrollView {
             Group {
                 if let feedback {
-                    FeedbackCard(feedback: feedback, color: color)
+                    ApplyFeedbackCard(feedback: feedback, color: color)
                 } else {
                     editor
                 }
@@ -44,7 +45,11 @@ struct ApplyModeView: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
+                    MasteryStageBadge(
+                        stage: fsrsState?.stage ?? .passive,
+                        streak: fsrsState?.stageStreak ?? 0
+                    )
                     Text(card.cueVi)
                         .font(WarmEditorialTheme.bodyFont(size: 16))
                         .foregroundStyle(WarmEditorialTheme.muted)
@@ -81,8 +86,10 @@ struct ApplyModeView: View {
             }
 
             HStack {
-                Button("Quay lại thẻ", action: onFinished)
-                    .buttonStyle(PillButtonStyle())
+                if let onCancel {
+                    Button("Quay lại thẻ", action: onCancel)
+                        .buttonStyle(PillButtonStyle())
+                }
                 Spacer()
                 Button {
                     Task { await submit() }
@@ -108,10 +115,13 @@ struct ApplyModeView: View {
             cardId: card.id,
             rating: rating,
             mode: .apply,
+            exerciseType: LearnExerciseType.contextualApply.rawValue,
+            source: .manualApply,
+            applyScore: feedback.response.score,
             userSentence: trimmedSentence,
             feedbackJSON: try? ApplyFeedbackParser.encode(feedback.response)
         )
-        onFinished()
+        onRated()
     }
 
     private func submit() async {
@@ -124,7 +134,10 @@ struct ApplyModeView: View {
                     cardId: card.id,
                     term: card.term,
                     contextPromptVi: card.cueVi,
-                    userSentence: trimmedSentence
+                    userSentence: trimmedSentence,
+                    register: card.register,
+                    registerLevel: card.registerLevel,
+                    nuanceVi: card.nuanceVi
                 )
             )
             let parsed = try ApplyFeedbackParser.parse(response: response, userSentence: trimmedSentence)
@@ -135,7 +148,7 @@ struct ApplyModeView: View {
     }
 }
 
-private struct FeedbackCard: View {
+struct ApplyFeedbackCard: View {
     let feedback: ParsedApplyFeedback
     let color: Color
 

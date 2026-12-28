@@ -130,6 +130,8 @@ final class FsrsStateEntity {
     var state: Int
     var lastReviewAt: Date?
     var updatedAt: Date
+    var masteryStage: String = "passive"
+    var stageStreak: Int = 0
     var needsSync: Bool
 
     init(
@@ -144,6 +146,8 @@ final class FsrsStateEntity {
         state: Int = 0,
         lastReviewAt: Date? = nil,
         updatedAt: Date = .now,
+        masteryStage: String = MasteryStage.passive.rawValue,
+        stageStreak: Int = 0,
         needsSync: Bool = true
     ) {
         self.cardId = cardId
@@ -157,7 +161,13 @@ final class FsrsStateEntity {
         self.state = state
         self.lastReviewAt = lastReviewAt
         self.updatedAt = updatedAt
+        self.masteryStage = masteryStage
+        self.stageStreak = stageStreak
         self.needsSync = needsSync
+    }
+
+    var stage: MasteryStage {
+        MasteryStage.from(raw: masteryStage)
     }
 
     var fsrsCard: FsrsCard {
@@ -199,7 +209,9 @@ final class FsrsStateEntity {
             lapses: lapses,
             state: state,
             lastReviewAt: lastReviewAt,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            masteryStage: stage.rawValue,
+            stageStreak: max(0, stageStreak)
         )
     }
 
@@ -214,6 +226,8 @@ final class FsrsStateEntity {
         state = record.state
         lastReviewAt = record.lastReviewAt
         updatedAt = record.updatedAt
+        masteryStage = MasteryStage.from(raw: record.masteryStage).rawValue
+        stageStreak = max(0, record.stageStreak)
         needsSync = false
     }
 }
@@ -223,6 +237,7 @@ final class ReviewLogEntity {
     @Attribute(.unique) var id: String
     var cardId: String
     var mode: String
+    var exerciseType: String?
     var rating: Int
     var userSentence: String?
     var aiFeedbackJson: String?
@@ -233,6 +248,7 @@ final class ReviewLogEntity {
         id: String = UUID().uuidString,
         cardId: String,
         mode: String,
+        exerciseType: String? = nil,
         rating: Int,
         userSentence: String? = nil,
         aiFeedbackJson: String? = nil,
@@ -242,6 +258,7 @@ final class ReviewLogEntity {
         self.id = id
         self.cardId = cardId
         self.mode = mode
+        self.exerciseType = exerciseType
         self.rating = rating
         self.userSentence = userSentence
         self.aiFeedbackJson = aiFeedbackJson
@@ -254,6 +271,7 @@ final class ReviewLogEntity {
             id: id,
             cardId: cardId,
             mode: mode,
+            exerciseType: exerciseType,
             rating: rating,
             userSentence: userSentence,
             aiFeedbackJson: aiFeedbackJson,
@@ -266,9 +284,11 @@ final class ReviewLogEntity {
 final class SyncStateEntity {
     @Attribute(.unique) var id: String
     var lastSyncAt: Date?
+    var masteryBackfilled: Bool = false
 
-    init(id: String = "default", lastSyncAt: Date? = nil) {
+    init(id: String = "default", lastSyncAt: Date? = nil, masteryBackfilled: Bool = false) {
         self.id = id
         self.lastSyncAt = lastSyncAt
+        self.masteryBackfilled = masteryBackfilled
     }
 }

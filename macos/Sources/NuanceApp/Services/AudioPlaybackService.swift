@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 import NuanceCore
 
@@ -22,6 +23,7 @@ final class AudioPlaybackService: NSObject, AVAudioPlayerDelegate {
 
     private var player: AVAudioPlayer?
     private var playbackGeneration = 0
+    private var inFlightDownloads: [String: Task<Data, Error>] = [:]
     private let cacheDirectory: URL
 
     override init() {
@@ -33,7 +35,13 @@ final class AudioPlaybackService: NSObject, AVAudioPlayerDelegate {
     }
 
     @discardableResult
-    func play(text: String, accent: NuanceAccent, client: NuanceApiClient) async -> String? {
+    func play(
+        text: String,
+        accent: NuanceAccent,
+        client: NuanceApiClient,
+        audioUrl: String? = nil,
+        audioKey: String? = nil
+    ) async -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let key = AudioPlaybackStatus.key(text: trimmed, accent: accent)
@@ -50,18 +58,45 @@ final class AudioPlaybackService: NSObject, AVAudioPlayerDelegate {
         setStatus(AudioPlaybackStatus(loadingKey: key))
 
         do {
-            let tts = try await client.fetchTts(text: trimmed, accent: accent)
-            guard generation == playbackGeneration else { return nil }
-            let data = try await cachedAudio(for: tts, client: client)
+            let resolvedKey: String
+            let resolvedURL: String
+            let usedDirectURL: Bool
+            if let audioUrl, !audioUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                resolvedKey = Self.resolvedCacheKey(text: trimmed, accent: accent, audioKey: audioKey)
+                resolvedURL = audioUrl
+                usedDirectURL = true
+            } else {
+                let tts = try await client.fetchTts(text: trimmed, accent: accent)
+                guard generation == playbackGeneration else { return nil }
+                resolvedKey = tts.audioKey
+                resolvedURL = tts.audioUrl
+                usedDirectURL = false
+            }
+
+            let data = try await fetchAndCache(cacheKey: resolvedKey, audioUrl: resolvedURL, client: client)
             guard generation == playbackGeneration else { return nil }
             try play(data: data, key: key)
-            return tts.audioKey
+            return usedDirectURL ? audioKey : resolvedKey
         } catch {
             if generation == playbackGeneration {
                 setStatus(AudioPlaybackStatus(failedKey: key, errorMessage: error.localizedDescription))
             }
             return nil
         }
+    }
+
+    /// Best-effort prefetch of a pre-warmed audio file into local cache without starting playback.
+    func prefetch(
+        text: String,
+        accent: NuanceAccent,
+        audioUrl: String,
+        audioKey: String?,
+        client: NuanceApiClient
+    ) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !audioUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let cacheKey = Self.resolvedCacheKey(text: trimmed, accent: accent, audioKey: audioKey)
+        _ = try? await fetchAndCache(cacheKey: cacheKey, audioUrl: audioUrl, client: client)
     }
 
     func stop() {
@@ -80,15 +115,36 @@ final class AudioPlaybackService: NSObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func cachedAudio(for tts: TtsResponse, client: NuanceApiClient) async throws -> Data {
-        let fileURL = cacheFileURL(for: tts.audioKey)
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            return try Data(contentsOf: fileURL)
+    private func fetchAndCache(cacheKey: String, audioUrl: String, client: NuanceApiClient) async throws -> Data {
+        let fileURL = cacheFileURL(for: cacheKey)
+        if FileManager.default.fileExists(atPath: fileURL.path),
+           let existing = try? Data(contentsOf: fileURL),
+           !existing.isEmpty {
+            return existing
         }
-        let data = try await client.downloadAudio(audioUrl: tts.audioUrl)
-        try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: fileURL, options: .atomic)
-        return data
+        if let existingTask = inFlightDownloads[cacheKey] {
+            return try await existingTask.value
+        }
+
+        let task = Task<Data, Error> {
+            let data = try await client.downloadAudio(audioUrl: audioUrl)
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: fileURL, options: .atomic)
+            return data
+        }
+        inFlightDownloads[cacheKey] = task
+        defer { inFlightDownloads[cacheKey] = nil }
+        return try await task.value
+    }
+
+    private static func resolvedCacheKey(text: String, accent: NuanceAccent, audioKey: String?) -> String {
+        if let audioKey, !audioKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return audioKey
+        }
+        let seed = "\(accent.rawValue)|\(text.lowercased())"
+        let digest = SHA256.hash(data: Data(seed.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "learn_\(accent.rawValue)_\(hex).mp3"
     }
 
     private func cacheFileURL(for audioKey: String) -> URL {

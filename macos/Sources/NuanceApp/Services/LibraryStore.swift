@@ -2,6 +2,17 @@ import Foundation
 import NuanceCore
 import SwiftData
 
+struct CommittedReview: Sendable {
+    var cardId: String
+    var preReviewCard: FsrsCard
+    var preReviewStage: MasteryStage
+    var preReviewStreak: Int
+    var updatedCard: FsrsCard
+    var transition: MasteryTransition
+    var logId: String
+    var reviewedAt: Date
+}
+
 @MainActor
 enum LibraryStore {
     static func saveCandidate(
@@ -72,32 +83,106 @@ enum LibraryStore {
         return try context.fetch(descriptor).first
     }
 
-    static func applyReview(
+    @discardableResult
+    static func recordReviewOutcome(
         cardId: String,
         rating: FsrsRating,
         mode: ReviewMode,
+        exerciseType: String?,
+        source: ReviewSource,
+        applyScore: Double? = nil,
         userSentence: String? = nil,
         feedbackJSON: String? = nil,
         scheduler: FSRSScheduler = FSRSScheduler(),
         context: ModelContext,
         now: Date = .now
-    ) throws {
-        guard let state = try fsrs(cardId: cardId, context: context) else { return }
-        let next = scheduler.review(state.fsrsCard, rating: rating, now: now)
+    ) throws -> CommittedReview? {
+        guard let card = try card(id: cardId, context: context), card.deletedAt == nil else {
+            return nil
+        }
+        let state: FsrsStateEntity
+        if let existing = try fsrs(cardId: cardId, context: context) {
+            state = existing
+        } else {
+            let created = FsrsStateEntity(cardId: cardId, dueAt: now, updatedAt: now, needsSync: true)
+            context.insert(created)
+            state = created
+        }
+        let preCard = state.fsrsCard
+        let preStage = state.stage
+        let preStreak = state.stageStreak
+        let parsedExercise = exerciseType.flatMap { LearnExerciseType(rawValue: $0) }
+
+        let transition = MasteryEngine.transition(
+            currentStage: preStage,
+            currentStreak: preStreak,
+            rating: rating,
+            exerciseType: parsedExercise,
+            source: source,
+            applyScore: applyScore
+        )
+        let next = scheduler.review(preCard, rating: rating, now: now)
         state.fsrsCard = next
+        state.masteryStage = transition.newStage.rawValue
+        state.stageStreak = transition.newStreak
         state.updatedAt = now
         state.needsSync = true
 
+        let logId = UUID().uuidString
+        let trimmedSentence = userSentence?.trimmingCharacters(in: .whitespacesAndNewlines)
         let log = ReviewLogEntity(
+            id: logId,
             cardId: cardId,
             mode: mode.rawValue,
+            exerciseType: exerciseType,
             rating: rating.rawValue,
-            userSentence: userSentence,
+            userSentence: (trimmedSentence?.isEmpty == false) ? trimmedSentence : nil,
             aiFeedbackJson: feedbackJSON,
             reviewedAt: now,
             synced: false
         )
         context.insert(log)
         try context.save()
+
+        return CommittedReview(
+            cardId: cardId,
+            preReviewCard: preCard,
+            preReviewStage: preStage,
+            preReviewStreak: preStreak,
+            updatedCard: next,
+            transition: transition,
+            logId: logId,
+            reviewedAt: now
+        )
+    }
+
+    static func applyReview(
+        cardId: String,
+        rating: FsrsRating,
+        mode: ReviewMode,
+        exerciseType: String? = nil,
+        source: ReviewSource? = nil,
+        applyScore: Double? = nil,
+        userSentence: String? = nil,
+        feedbackJSON: String? = nil,
+        scheduler: FSRSScheduler = FSRSScheduler(),
+        context: ModelContext,
+        now: Date = .now
+    ) throws {
+        let resolvedSource = source ?? (mode == .apply ? .manualApply : .flashcard)
+        let resolvedExercise = exerciseType ?? (mode == .apply ? LearnExerciseType.contextualApply.rawValue : "flashcard")
+        _ = try recordReviewOutcome(
+            cardId: cardId,
+            rating: rating,
+            mode: mode,
+            exerciseType: resolvedExercise,
+            source: resolvedSource,
+            applyScore: applyScore,
+            userSentence: userSentence,
+            feedbackJSON: feedbackJSON,
+            scheduler: scheduler,
+            context: context,
+            now: now
+        )
     }
 }

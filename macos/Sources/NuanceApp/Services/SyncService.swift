@@ -5,7 +5,8 @@ import SwiftData
 @MainActor
 enum SyncService {
     static func sync(context: ModelContext, client: NuanceApiClient) async throws {
-        let lastSyncAt = try currentSyncState(context: context).lastSyncAt
+        let syncState = try currentSyncState(context: context)
+        let effectiveLastSyncAt: Date? = syncState.masteryBackfilled ? syncState.lastSyncAt : nil
         let dirtyCards = try context.fetch(FetchDescriptor<CardEntity>()).filter(\.needsSync)
         let uploadedCardVersions = Dictionary(
             dirtyCards.map { ($0.id, $0.updatedAt) },
@@ -26,7 +27,7 @@ enum SyncService {
 
         let response = try await client.sync(
             SyncRequest(
-                lastSyncAt: lastSyncAt,
+                lastSyncAt: effectiveLastSyncAt,
                 upsertedCards: cards,
                 upsertedFsrsStates: states,
                 newReviewLogs: logs
@@ -49,8 +50,8 @@ enum SyncService {
             log.synced = true
         }
 
-        let syncState = try currentSyncState(context: context)
         syncState.lastSyncAt = response.serverTime
+        syncState.masteryBackfilled = true
         try context.save()
     }
 
@@ -98,6 +99,9 @@ enum SyncService {
             if let local = localStates[record.cardId] {
                 if record.updatedAt > local.updatedAt {
                     local.apply(record)
+                } else if !local.needsSync && record.updatedAt == local.updatedAt {
+                    local.masteryStage = MasteryStage.from(raw: record.masteryStage).rawValue
+                    local.stageStreak = max(0, record.stageStreak)
                 }
             } else {
                 let state = FsrsStateEntity(
@@ -112,26 +116,41 @@ enum SyncService {
                     state: record.state,
                     lastReviewAt: record.lastReviewAt,
                     updatedAt: record.updatedAt,
+                    masteryStage: MasteryStage.from(raw: record.masteryStage).rawValue,
+                    stageStreak: max(0, record.stageStreak),
                     needsSync: false
                 )
                 context.insert(state)
             }
         }
 
-        let existingLogs = Set(try context.fetch(FetchDescriptor<ReviewLogEntity>()).map(\.id))
-        for record in response.reviewLogs where !existingLogs.contains(record.id) {
-            context.insert(
-                ReviewLogEntity(
-                    id: record.id,
-                    cardId: record.cardId,
-                    mode: record.mode,
-                    rating: record.rating,
-                    userSentence: record.userSentence,
-                    aiFeedbackJson: record.aiFeedbackJson,
-                    reviewedAt: record.reviewedAt,
-                    synced: true
+        let existingLogs = Dictionary(
+            try context.fetch(FetchDescriptor<ReviewLogEntity>()).map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for record in response.reviewLogs {
+            if let local = existingLogs[record.id] {
+                if local.synced {
+                    local.rating = record.rating
+                    if let exerciseType = record.exerciseType {
+                        local.exerciseType = exerciseType
+                    }
+                }
+            } else {
+                context.insert(
+                    ReviewLogEntity(
+                        id: record.id,
+                        cardId: record.cardId,
+                        mode: record.mode,
+                        exerciseType: record.exerciseType,
+                        rating: record.rating,
+                        userSentence: record.userSentence,
+                        aiFeedbackJson: record.aiFeedbackJson,
+                        reviewedAt: record.reviewedAt,
+                        synced: true
+                    )
                 )
-            )
+            }
         }
     }
 

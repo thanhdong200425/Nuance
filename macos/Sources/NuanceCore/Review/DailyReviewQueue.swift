@@ -30,6 +30,10 @@ public struct DailyReviewSelection: Equatable, Sendable {
     public var remainingSlots: Int
     public var dueCount: Int
 
+    public var nextLearnBatch: [ReviewQueueCard] {
+        Array(cards.prefix(DailyReviewQueue.learnBatchSize))
+    }
+
     public init(cards: [ReviewQueueCard], reviewedTodayCount: Int, remainingSlots: Int, dueCount: Int) {
         self.cards = cards
         self.reviewedTodayCount = reviewedTodayCount
@@ -40,6 +44,7 @@ public struct DailyReviewSelection: Equatable, Sendable {
 
 public enum DailyReviewQueue {
     public static let defaultDailyCap = 15
+    public static let learnBatchSize = 5
 
     public static func select(
         cards: [ReviewQueueCard],
