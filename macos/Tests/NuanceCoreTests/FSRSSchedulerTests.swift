@@ -88,6 +88,22 @@ struct FSRSSchedulerTests {
         #expect(easy.state == .review)
     }
 
+    @Test func matureCardsNeverExceedMaximumInterval() {
+        var mature = FsrsCard.newCard(now: start)
+        mature.stability = 900
+        mature.difficulty = 3
+        mature.reps = 12
+        mature.lastReviewAt = start
+        let now = start.addingTimeInterval(170 * 86_400)
+        for state in [FsrsCardState.review, .relearning] {
+            mature.state = state
+            for rating in [FsrsRating.good, .easy] {
+                let next = scheduler.review(mature, rating: rating, now: now)
+                #expect(next.scheduledDays == FSRSScheduler.maximumInterval)
+            }
+        }
+    }
+
     @Test func retrievabilityDecaysOverTimeAndStaysInUnitInterval() {
         var card = FsrsCard.newCard(now: start)
         card = scheduler.review(card, rating: .easy, now: start)

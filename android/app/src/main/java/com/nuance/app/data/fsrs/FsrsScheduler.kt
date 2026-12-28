@@ -134,7 +134,7 @@ object FsrsScheduler {
                         nextState = STATE_REVIEW
                         val goodS = max(0.1, shortTermStability(prevS, RATING_GOOD))
                         val goodInterval = nextIntervalDays(goodS)
-                        scheduledDays = max(nextIntervalDays(nextStability), goodInterval + 1)
+                        scheduledDays = longerInterval(nextIntervalDays(nextStability), goodInterval)
                         nextDue = now.plus(Duration.ofDays(scheduledDays.toLong()))
                     }
                 }
@@ -154,8 +154,8 @@ object FsrsScheduler {
                     var hardInterval = nextIntervalDays(hardS)
                     var goodInterval = nextIntervalDays(goodS)
                     hardInterval = min(hardInterval, goodInterval)
-                    goodInterval = max(goodInterval, hardInterval + 1)
-                    val easyInterval = max(nextIntervalDays(easyS), goodInterval + 1)
+                    goodInterval = longerInterval(goodInterval, hardInterval)
+                    val easyInterval = longerInterval(nextIntervalDays(easyS), goodInterval)
 
                     nextState = STATE_REVIEW
                     when (r) {
@@ -268,6 +268,10 @@ object FsrsScheduler {
         val raw = stability * INTERVAL_MODIFIER
         return max(1, min(MAXIMUM_INTERVAL, raw.roundToInt()))
     }
+
+    /** Keeps [interval] at least one day past [shorter], except where both sit at [MAXIMUM_INTERVAL]. */
+    private fun longerInterval(interval: Int, shorter: Int): Int =
+        min(MAXIMUM_INTERVAL, max(interval, shorter + 1))
 
     private fun clampDifficulty(d: Double): Double = min(10.0, max(1.0, d))
 

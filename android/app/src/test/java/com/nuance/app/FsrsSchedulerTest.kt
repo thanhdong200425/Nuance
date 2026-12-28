@@ -97,6 +97,23 @@ class FsrsSchedulerTest {
     }
 
     @Test
+    fun matureCardsNeverExceedMaximumInterval() {
+        val mature = FsrsScheduler.newState("card-1", baseTime).copy(
+            stability = 900.0,
+            difficulty = 3.0,
+            reps = 12,
+            lastReviewAt = baseTime.toString(),
+        )
+        val now = baseTime.plus(Duration.ofDays(170))
+        for (state in listOf(FsrsScheduler.STATE_REVIEW, FsrsScheduler.STATE_RELEARNING)) {
+            for (rating in listOf(FsrsScheduler.RATING_GOOD, FsrsScheduler.RATING_EASY)) {
+                val next = FsrsScheduler.schedule(mature.copy(state = state), rating, now)
+                assertEquals(FsrsScheduler.MAXIMUM_INTERVAL, next.scheduledDays)
+            }
+        }
+    }
+
+    @Test
     fun previewIntervalsReturnsVietnameseLabelsForAllFourRatings() {
         val fresh = FsrsScheduler.newState("card-1", baseTime)
         val previews = FsrsScheduler.previewIntervals(fresh, baseTime)
