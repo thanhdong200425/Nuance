@@ -54,18 +54,20 @@ struct TypingEvaluatorTests {
         #expect(TypingEvaluator.buildGuidedMask(expectedAnswer: "hassle-free", extraRevealedLetters: 0) == "h_____-f___")
     }
 
-    @Test func autoGradePrioritizesApplyScoreAndMapsHints() {
-        #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true) == .easy)
+    @Test func autoGradePrioritizesApplyScoreAndMapsHintsStrictly() {
+        #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true) == .good)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .listenType, isCorrect: true) == .good)
         #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true, neededGrammarRetry: true) == .hard)
-        #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true, hintsUsed: 1) == .good)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true, hintsUsed: 1) == .hard)
         #expect(TypingEvaluator.autoGrade(exerciseType: .typingCloze, isCorrect: true, hintsUsed: 2) == .hard)
         #expect(TypingEvaluator.autoGrade(exerciseType: .listenChoice, isCorrect: false) == .again)
 
-        #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 9.2, aiRecommendedRating: .hard) == .easy)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 9.6, aiRecommendedRating: .hard) == .easy)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 9.2, aiRecommendedRating: .hard) == .good)
         #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 8.4, aiRecommendedRating: .hard) == .good)
         #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: 4.5, aiRecommendedRating: .good) == .again)
         #expect(TypingEvaluator.autoGrade(exerciseType: .contextualApply, applyScore: nil, aiRecommendedRating: .hard) == .hard)
-        #expect(TypingEvaluator.autoGrade(exerciseType: .frameCloze, isCorrect: true, hintsUsed: 0) == .easy)
+        #expect(TypingEvaluator.autoGrade(exerciseType: .frameCloze, isCorrect: true, hintsUsed: 0) == .good)
         #expect(TypingEvaluator.autoGrade(exerciseType: .blindFrameApply, applyScore: 9.5, usedFramePeek: true) == .hard)
         #expect(TypingEvaluator.autoGrade(exerciseType: .blindFrameApply, applyScore: 4.0, usedFramePeek: true) == .again)
     }

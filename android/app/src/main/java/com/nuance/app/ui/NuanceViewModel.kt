@@ -307,13 +307,18 @@ private data class SettingsRepoSlice(
 class NuanceViewModel(
     private val repository: NuanceRepository,
     initialTab: Int = 0,
+    initialWritingTrack: Boolean = false,
 ) : ViewModel() {
 
     private val _selectedTab = MutableStateFlow(initialTab.coerceIn(0, 3))
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
 
     private val lookupTransient = MutableStateFlow(LookupTransient())
-    private val reviewTransient = MutableStateFlow(ReviewTransient())
+    private val reviewTransient = MutableStateFlow(
+        ReviewTransient(
+            reviewMode = if (initialWritingTrack) ReviewTabMode.WRITING else ReviewTabMode.LEARN,
+        ),
+    )
     private val vaultTransient = MutableStateFlow(VaultTransient())
     private val settingsTransient = MutableStateFlow(SettingsTransient())
 
@@ -755,6 +760,7 @@ class NuanceViewModel(
     }
 
     fun setReviewMode(mode: ReviewTabMode) {
+        if (reviewTransient.value.reviewMode == mode) return
         repository.stopAudio()
         val prevMode = reviewTransient.value.reviewMode
         val switchedTrack = prevMode.isWritingTrack != mode.isWritingTrack
@@ -766,6 +772,9 @@ class NuanceViewModel(
             learnLoadJob = null
             isLearnRequestInFlight = false
             isCommittingLearnOutcome = false
+        }
+        if (switchedTrack) {
+            autoLearnAttemptedForCurrentVisit = false
         }
         reviewTransient.update {
             val nextLearn = when {
@@ -807,24 +816,27 @@ class NuanceViewModel(
 
         val isWriting = reviewTransient.value.reviewMode.isWritingTrack
         val batch: List<CardWithFsrs> = if (isWriting) {
+            val trackCards = repo.cards.filter { CardType.fromApiValue(it.card.cardType) == CardType.FRAME }
+            val trackIds = trackCards.map { it.card.id }.toSet()
             val dueSelection = DailyReviewSelector.select(
-                cards = repo.cards.filter { CardType.fromApiValue(it.card.cardType) == CardType.FRAME },
-                reviewedTodayCardIds = repo.reviewedTodayIds,
+                cards = trackCards,
+                reviewedTodayCardIds = repo.reviewedTodayIds.filter { it in trackIds }.toSet(),
                 dailyCap = repo.settings.dailyCap,
                 now = Instant.now(),
             )
             if (dueSelection.nextBatch.isNotEmpty() || !practiceAllFrames) {
                 dueSelection.nextBatch
             } else {
-                repo.cards
-                    .filter { CardType.fromApiValue(it.card.cardType) == CardType.FRAME }
+                trackCards
                     .sortedBy { it.fsrsState?.dueAt ?: "" }
                     .take(DailyReviewSelector.LEARN_BATCH_SIZE)
             }
         } else {
+            val trackCards = repo.cards.filter { CardType.fromApiValue(it.card.cardType) == CardType.VOCAB }
+            val trackIds = trackCards.map { it.card.id }.toSet()
             DailyReviewSelector.select(
-                cards = repo.cards.filter { CardType.fromApiValue(it.card.cardType) == CardType.VOCAB },
-                reviewedTodayCardIds = repo.reviewedTodayIds,
+                cards = trackCards,
+                reviewedTodayCardIds = repo.reviewedTodayIds.filter { it in trackIds }.toSet(),
                 dailyCap = repo.settings.dailyCap,
                 now = Instant.now(),
             ).nextBatch
@@ -1823,9 +1835,10 @@ class NuanceViewModel(
     class Factory(
         private val repository: NuanceRepository,
         private val initialTab: Int = 0,
+        private val initialWritingTrack: Boolean = false,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            NuanceViewModel(repository, initialTab) as T
+            NuanceViewModel(repository, initialTab, initialWritingTrack) as T
     }
 }

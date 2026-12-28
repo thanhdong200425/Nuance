@@ -74,8 +74,8 @@ public struct FSRSScheduler: Sendable {
     public static let decay = 0.5
     public static let factor = 19.0 / 81.0
     public static let sMin = 0.01
-    public static let requestRetention = 0.9
-    public static let maximumInterval = 36_500
+    public static let requestRetention = 0.97
+    public static let maximumInterval = 180
 
     public var weights: [Double]
     public var requestRetention: Double
@@ -214,15 +214,15 @@ public struct FSRSScheduler: Sendable {
         switch rating {
         case .again:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(60)
+            next.dueAt = now.addingTimeInterval(10 * 60)
             next.state = .learning
         case .hard:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(5 * 60)
+            next.dueAt = now.addingTimeInterval(60 * 60)
             next.state = .learning
         case .good:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(10 * 60)
+            next.dueAt = now.addingTimeInterval(4 * 60 * 60)
             next.state = .learning
         case .easy:
             let interval = nextInterval(stability: next.stability)
@@ -246,11 +246,11 @@ public struct FSRSScheduler: Sendable {
         switch rating {
         case .again:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(5 * 60)
+            next.dueAt = now.addingTimeInterval(10 * 60)
             next.state = previousState
         case .hard:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(10 * 60)
+            next.dueAt = now.addingTimeInterval(2 * 60 * 60)
             next.state = previousState
         case .good:
             let interval = nextInterval(stability: next.stability)
@@ -324,7 +324,7 @@ public struct FSRSScheduler: Sendable {
         let easyInterval = max(nextInterval(stability: easy.stability), goodInterval + 1)
 
         again.scheduledDays = 0
-        again.dueAt = now.addingTimeInterval(5 * 60)
+        again.dueAt = now.addingTimeInterval(10 * 60)
         again.state = .relearning
         again.lapses += 1
 

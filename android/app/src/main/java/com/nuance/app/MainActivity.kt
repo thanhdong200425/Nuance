@@ -6,6 +6,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -32,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -53,6 +55,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_TAB = "extra_open_tab"
+        const val EXTRA_OPEN_WRITING = "extra_open_writing"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -99,10 +102,15 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         val initialTab = intent?.getIntExtra(EXTRA_OPEN_TAB, 0) ?: 0
+        val initialWritingTrack = intent?.getBooleanExtra(EXTRA_OPEN_WRITING, false) ?: false
 
         setContent {
             val viewModel: NuanceViewModel = viewModel(
-                factory = NuanceViewModel.Factory(app.container.repository, initialTab),
+                factory = NuanceViewModel.Factory(
+                    app.container.repository,
+                    initialTab,
+                    initialWritingTrack,
+                ),
             )
             val themeState by viewModel.themeState.collectAsState()
             val permissionLauncher = rememberLauncherForActivityResult(
@@ -112,6 +120,22 @@ class MainActivity : ComponentActivity() {
                 {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+            }
+
+            LaunchedEffect(themeState.isLoaded, initialSettings?.reminderEnabled) {
+                if (themeState.isLoaded &&
+                    initialSettings?.reminderEnabled == true &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ) {
+                    val granted = ContextCompat.checkSelfPermission(
+                        this@MainActivity,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!granted && !app.container.settingsStore.hasRequestedNotificationPermission()) {
+                        app.container.settingsStore.markNotificationPermissionRequested()
+                        onRequestNotificationPermission()
                     }
                 }
             }

@@ -15,7 +15,7 @@ struct SettingsView: View {
                 Toggle("Nhắc ôn mỗi ngày", isOn: $session.settings.reminderEnabled)
                 if session.settings.reminderEnabled {
                     DatePicker("Giờ nhắc", selection: reminderDateBinding, displayedComponents: .hourAndMinute)
-                    note("Chỉ nhắc khi còn thẻ đến hạn.")
+                    note("Nhắc hằng ngày và gửi thông báo khi có hơn 5 thẻ đến hạn (Từ vựng + Writing).")
                 }
             }
 

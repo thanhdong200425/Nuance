@@ -49,6 +49,11 @@ class NuanceApplication : Application() {
                 hour = s.reminderHour,
                 minute = s.reminderMinute,
             )
+            ReminderScheduler.schedulePeriodicDueCheck(
+                context = this@NuanceApplication,
+                enabled = s.reminderEnabled,
+            )
+            container.repository.refreshDueNotificationSchedule()
         }
     }
 }

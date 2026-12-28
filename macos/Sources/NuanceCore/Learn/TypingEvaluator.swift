@@ -106,7 +106,7 @@ public enum TypingEvaluator {
         if exerciseType.isApply {
             let base: FsrsRating
             if let score = applyScore {
-                if score >= 9.0 { base = .easy }
+                if score >= 9.5 { base = .easy }
                 else if score >= 8.0 { base = .good }
                 else if score >= 5.0 { base = .hard }
                 else { base = .again }
@@ -120,15 +120,9 @@ public enum TypingEvaluator {
         }
 
         if !isCorrect { return .again }
-        if neededGrammarRetry || hintsUsed >= 2 { return .hard }
-        if hintsUsed == 1 { return .good }
+        if neededGrammarRetry || hintsUsed >= 1 { return .hard }
 
-        switch exerciseType {
-        case .listenChoice, .guidedCloze, .contextualApply, .guidedFrameApply, .blindFrameApply:
-            return .good
-        case .typingCloze, .listenType, .frameCloze:
-            return .easy
-        }
+        return .good
     }
 
     public static func toRetryExerciseType(_ original: LearnExerciseType) -> LearnExerciseType {
