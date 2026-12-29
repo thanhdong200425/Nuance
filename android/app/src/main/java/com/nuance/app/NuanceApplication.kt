@@ -48,6 +48,7 @@ class NuanceApplication : Application() {
                 enabled = s.reminderEnabled,
                 hour = s.reminderHour,
                 minute = s.reminderMinute,
+                replaceExisting = false,
             )
             ReminderScheduler.schedulePeriodicDueCheck(
                 context = this@NuanceApplication,

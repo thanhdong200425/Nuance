@@ -22,11 +22,17 @@ object ReminderScheduler {
     const val WORK_DUE_THRESHOLD_PERIODIC = "nuance_due_threshold_periodic"
     const val WORK_DUE_THRESHOLD_EXACT = "nuance_due_threshold_exact"
 
+    /**
+     * @param replaceExisting pass `false` when nothing has changed (e.g. process start). WorkManager may
+     * have started this process precisely to deliver today's reminder, and `REPLACE` would move it to
+     * tomorrow.
+     */
     fun scheduleDaily(
         context: Context,
         enabled: Boolean,
         hour: Int,
         minute: Int,
+        replaceExisting: Boolean = true,
     ) {
         val wm = runCatching { WorkManager.getInstance(context) }.getOrNull() ?: return
         if (!enabled) {
@@ -48,7 +54,7 @@ object ReminderScheduler {
 
         wm.enqueueUniqueWork(
             WORK_DAILY_REMINDER,
-            ExistingWorkPolicy.REPLACE,
+            if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
             request,
         )
     }
