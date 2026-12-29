@@ -210,7 +210,7 @@ class LearnModeLiveE2ETest {
             name = dbFile.absolutePath,
         )
             .setDriver(AndroidSQLiteDriver())
-            .addMigrations(NuanceDatabase.MIGRATION_1_2)
+            .addMigrations(NuanceDatabase.MIGRATION_1_2, NuanceDatabase.MIGRATION_2_3)
             .build()
 
         runBlocking {
@@ -218,6 +218,7 @@ class LearnModeLiveE2ETest {
             val card = dao.getCardById("mig-1")
             assertNotNull(card)
             assertEquals("hassle-free", card!!.term)
+            assertEquals("vocab", card.cardType)
             assertNull(card.registerLevel)
 
             val fsrs = dao.getFsrsState("mig-1")

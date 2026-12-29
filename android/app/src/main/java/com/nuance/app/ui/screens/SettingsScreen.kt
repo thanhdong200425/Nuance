@@ -60,6 +60,7 @@ import com.nuance.app.data.model.ThemeMode
 import com.nuance.app.ui.SettingsUiState
 import com.nuance.app.ui.components.EditorialCard
 import com.nuance.app.ui.components.LiquidSegmentedControl
+import com.nuance.app.ui.components.NotificationPermissionBanner
 import com.nuance.app.ui.components.NuanceIcon
 import com.nuance.app.ui.components.NuanceIcons
 import com.nuance.app.ui.components.NuanceMotion
@@ -401,7 +402,7 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Chỉ 1 thông báo lịch sự khi còn thẻ đến hạn",
+                            text = "Nhắc hằng ngày và gửi thông báo khi có hơn 5 thẻ đến hạn (Từ vựng + Writing)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -417,6 +418,10 @@ fun SettingsScreen(
                             checkedTrackColor = MaterialTheme.colorScheme.primary,
                         ),
                     )
+                }
+
+                if (s.reminderEnabled) {
+                    NotificationPermissionBanner()
                 }
 
                 AnimatedVisibility(

@@ -25,9 +25,11 @@ object FsrsScheduler {
     const val RATING_GOOD = 3
     const val RATING_EASY = 4
 
-    private const val DESIRED_RETENTION = 0.9
+    const val DESIRED_RETENTION = 0.97
+    const val MAXIMUM_INTERVAL = 180
     private const val DECAY = -0.5
-    private val FACTOR = DESIRED_RETENTION.pow(1.0 / DECAY) - 1.0 // ~ 19/81 * 9 -> wait: (0.9^-2 - 1) ≈ 0.2345679
+    private const val FACTOR = 19.0 / 81.0
+    private val INTERVAL_MODIFIER = (DESIRED_RETENTION.pow(1.0 / DECAY) - 1.0) / FACTOR
     private const val MILLIS_PER_DAY = 86_400_000.0
 
     // Default FSRS-5 parameters
@@ -90,16 +92,16 @@ object FsrsScheduler {
                 RATING_HARD -> {
                     nextState = STATE_LEARNING
                     scheduledDays = 0
-                    nextDue = now.plus(Duration.ofHours(12))
+                    nextDue = now.plus(Duration.ofHours(1))
                 }
                 RATING_GOOD -> {
-                    nextState = STATE_REVIEW
-                    scheduledDays = max(1, nextIntervalDays(nextStability))
-                    nextDue = now.plus(Duration.ofDays(scheduledDays.toLong()))
+                    nextState = STATE_LEARNING
+                    scheduledDays = 0
+                    nextDue = now.plus(Duration.ofHours(4))
                 }
                 else -> { // EASY
                     nextState = STATE_REVIEW
-                    scheduledDays = max(4, nextIntervalDays(nextStability))
+                    scheduledDays = nextIntervalDays(nextStability)
                     nextDue = now.plus(Duration.ofDays(scheduledDays.toLong()))
                 }
             }
@@ -114,23 +116,25 @@ object FsrsScheduler {
                 nextStability = max(0.1, shortTermStability(prevS, r))
                 when (r) {
                     RATING_AGAIN -> {
-                        nextState = if (current.state == STATE_LEARNING) STATE_LEARNING else STATE_RELEARNING
+                        nextState = current.state
                         scheduledDays = 0
                         nextDue = now.plus(Duration.ofMinutes(10))
                     }
                     RATING_HARD -> {
-                        nextState = STATE_LEARNING
+                        nextState = current.state
                         scheduledDays = 0
-                        nextDue = now.plus(Duration.ofHours(12))
+                        nextDue = now.plus(Duration.ofHours(2))
                     }
                     RATING_GOOD -> {
                         nextState = STATE_REVIEW
-                        scheduledDays = max(1, nextIntervalDays(nextStability))
+                        scheduledDays = nextIntervalDays(nextStability)
                         nextDue = now.plus(Duration.ofDays(scheduledDays.toLong()))
                     }
                     else -> { // EASY
                         nextState = STATE_REVIEW
-                        scheduledDays = max(2, nextIntervalDays(nextStability * 1.25))
+                        val goodS = max(0.1, shortTermStability(prevS, RATING_GOOD))
+                        val goodInterval = nextIntervalDays(goodS)
+                        scheduledDays = longerInterval(nextIntervalDays(nextStability), goodInterval)
                         nextDue = now.plus(Duration.ofDays(scheduledDays.toLong()))
                     }
                 }
@@ -138,18 +142,35 @@ object FsrsScheduler {
                 // STATE_REVIEW
                 if (r == RATING_AGAIN) {
                     lapses += 1
-                    nextStability = max(0.1, forgetStability(prevD, prevS, retrievability))
+                    val nextSMin = prevS / exp(w[17] * w[18])
+                    nextStability = max(0.1, min(nextSMin, forgetStability(prevD, prevS, retrievability)))
                     nextState = STATE_RELEARNING
                     scheduledDays = 0
                     nextDue = now.plus(Duration.ofMinutes(10))
                 } else {
-                    nextStability = max(0.1, recallStability(prevD, prevS, retrievability, r))
+                    val hardS = max(0.1, recallStability(prevD, prevS, retrievability, RATING_HARD))
+                    val goodS = max(0.1, recallStability(prevD, prevS, retrievability, RATING_GOOD))
+                    val easyS = max(0.1, recallStability(prevD, prevS, retrievability, RATING_EASY))
+                    var hardInterval = nextIntervalDays(hardS)
+                    var goodInterval = nextIntervalDays(goodS)
+                    hardInterval = min(hardInterval, goodInterval)
+                    goodInterval = longerInterval(goodInterval, hardInterval)
+                    val easyInterval = longerInterval(nextIntervalDays(easyS), goodInterval)
+
                     nextState = STATE_REVIEW
-                    val baseInterval = nextIntervalDays(nextStability)
-                    scheduledDays = when (r) {
-                        RATING_HARD -> max(1, baseInterval)
-                        RATING_GOOD -> max(1, baseInterval)
-                        else -> max(current.scheduledDays + 1, baseInterval)
+                    when (r) {
+                        RATING_HARD -> {
+                            nextStability = hardS
+                            scheduledDays = hardInterval
+                        }
+                        RATING_GOOD -> {
+                            nextStability = goodS
+                            scheduledDays = goodInterval
+                        }
+                        else -> {
+                            nextStability = easyS
+                            scheduledDays = easyInterval
+                        }
                     }
                     nextDue = now.plus(Duration.ofDays(scheduledDays.toLong()))
                 }
@@ -244,10 +265,13 @@ object FsrsScheduler {
         s * exp(w[17] * (rating - 3 + w[18]))
 
     private fun nextIntervalDays(stability: Double): Int {
-        val raw = (stability / FACTOR) * (DESIRED_RETENTION.pow(1.0 / DECAY) - 1.0)
-        // Since FACTOR == DESIRED_RETENTION^(1/DECAY)-1, raw == stability at 90% retention.
-        return max(1, min(36500, raw.roundToInt()))
+        val raw = stability * INTERVAL_MODIFIER
+        return max(1, min(MAXIMUM_INTERVAL, raw.roundToInt()))
     }
+
+    /** Keeps [interval] at least one day past [shorter], except where both sit at [MAXIMUM_INTERVAL]. */
+    private fun longerInterval(interval: Int, shorter: Int): Int =
+        min(MAXIMUM_INTERVAL, max(interval, shorter + 1))
 
     private fun clampDifficulty(d: Double): Double = min(10.0, max(1.0, d))
 

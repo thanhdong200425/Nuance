@@ -3,7 +3,9 @@ package com.nuance.app.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -15,6 +17,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -56,14 +59,26 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -279,28 +294,14 @@ fun ReviewScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        ReviewTrackPill(
-                            label = "Từ vựng",
-                            count = state.vocabDueCount,
-                            selected = !state.mode.isWritingTrack,
-                            onClick = { onModeChange(ReviewTabMode.LEARN) },
-                        )
-                        ReviewTrackPill(
-                            label = "Writing",
-                            count = state.writingDueCount,
-                            selected = state.mode.isWritingTrack,
-                            onClick = { onModeChange(ReviewTabMode.WRITING) },
-                        )
-                    }
-                }
+                ReviewTrackSwitcher(
+                    isWriting = state.mode.isWritingTrack,
+                    vocabDueCount = state.vocabDueCount,
+                    writingDueCount = state.writingDueCount,
+                    onSelectWriting = { isWriting ->
+                        onModeChange(if (isWriting) ReviewTabMode.WRITING else ReviewTabMode.LEARN)
+                    },
+                )
                 if (state.mode == ReviewTabMode.WRITING) {
                     TextButton(
                         onClick = onOpenAddWriting,
@@ -432,39 +433,158 @@ private fun ModeMenuItem(
 }
 
 @Composable
-private fun ReviewTrackPill(
-    label: String,
-    count: Int,
-    selected: Boolean,
-    onClick: () -> Unit,
+private fun ReviewTrackSwitcher(
+    isWriting: Boolean,
+    vocabDueCount: Int,
+    writingDueCount: Int,
+    onSelectWriting: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surfaceVariant,
+    val haptics = rememberNuanceHaptics()
+    val trackShape = RoundedCornerShape(999.dp)
+    val thumbColor = MaterialTheme.colorScheme.onBackground
+    val selectedTextColor = MaterialTheme.colorScheme.background
+    val unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+
+    val segments = listOf(
+        Triple(false, "Từ vựng", vocabDueCount),
+        Triple(true, "Writing", writingDueCount),
+    )
+    val selectedIndex = if (isWriting) 1 else 0
+
+    val bounds = remember { HashMap<Int, Pair<Float, Float>>() }
+    var boundsVersion by remember { mutableIntStateOf(0) }
+    var hasInitializedPill by remember { mutableStateOf(false) }
+
+    val pillLeftPx = remember { Animatable(0f) }
+    val pillRightPx = remember { Animatable(0f) }
+
+    LaunchedEffect(selectedIndex, boundsVersion) {
+        val (left, width) = bounds[selectedIndex] ?: return@LaunchedEffect
+        val right = left + width
+        if (!hasInitializedPill) {
+            pillLeftPx.snapTo(left)
+            pillRightPx.snapTo(right)
+            hasInitializedPill = true
+        } else if (abs(pillLeftPx.value - left) > 0.5f || abs(pillRightPx.value - right) > 0.5f) {
+            val movingRight = left > pillLeftPx.value
+            val leftSpec = if (movingRight) NuanceMotion.LiquidTrailSpring else NuanceMotion.LiquidLeadSpring
+            val rightSpec = if (movingRight) NuanceMotion.LiquidLeadSpring else NuanceMotion.LiquidTrailSpring
+            launch { pillLeftPx.animateTo(left, leftSpec) }
+            launch { pillRightPx.animateTo(right, rightSpec) }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(trackShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant, trackShape)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, trackShape)
+            .padding(3.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+            modifier = Modifier.drawBehind {
+                if (hasInitializedPill) {
+                    val left = pillLeftPx.value
+                    val width = (pillRightPx.value - left).coerceAtLeast(0f)
+                    if (width > 0f) {
+                        drawRoundRect(
+                            color = thumbColor,
+                            topLeft = Offset(left, 0f),
+                            size = Size(width, size.height),
+                            cornerRadius = CornerRadius(size.height / 2f, size.height / 2f),
+                        )
+                    }
+                }
+            },
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (count > 0) {
-                Text(
-                    text = count.toString(),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.background.copy(alpha = 0.8f)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+            segments.forEachIndexed { index, (targetWriting, label, count) ->
+                val isSelected = index == selectedIndex
+                val interactionSource = remember { MutableInteractionSource() }
+                val textColor by animateColorAsState(
+                    targetValue = if (isSelected) selectedTextColor else unselectedTextColor,
+                    animationSpec = NuanceMotion.ColorSpec,
+                    label = "trackTextColor",
                 )
+                val badgeBgColor by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        selectedTextColor.copy(alpha = 0.18f)
+                    } else {
+                        unselectedTextColor.copy(alpha = 0.14f)
+                    },
+                    animationSpec = NuanceMotion.ColorSpec,
+                    label = "trackBadgeBg",
+                )
+
+                Box(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .onPlaced { coordinates ->
+                            val x = coordinates.positionInParent().x
+                            val w = coordinates.size.width.toFloat()
+                            val prev = bounds[index]
+                            if (prev == null || abs(prev.first - x) > 0.5f || abs(prev.second - w) > 0.5f) {
+                                bounds[index] = x to w
+                                boundsVersion += 1
+                            }
+                        }
+                        .clip(trackShape)
+                        .then(
+                            if (!hasInitializedPill && isSelected) {
+                                Modifier.background(thumbColor, trackShape)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .semantics {
+                            role = Role.Tab
+                            selected = isSelected
+                        }
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = {
+                                if (index != selectedIndex) {
+                                    haptics.selectionCommit()
+                                    onSelectWriting(targetWriting)
+                                }
+                            },
+                        )
+                        .padding(horizontal = 13.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = textColor,
+                            maxLines = 1,
+                        )
+                        if (count > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(trackShape)
+                                    .background(badgeBgColor, trackShape)
+                                    .padding(horizontal = 5.5.dp, vertical = 1.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = count.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textColor,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

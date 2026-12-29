@@ -74,8 +74,8 @@ public struct FSRSScheduler: Sendable {
     public static let decay = 0.5
     public static let factor = 19.0 / 81.0
     public static let sMin = 0.01
-    public static let requestRetention = 0.9
-    public static let maximumInterval = 36_500
+    public static let requestRetention = 0.97
+    public static let maximumInterval = 180
 
     public var weights: [Double]
     public var requestRetention: Double
@@ -158,6 +158,11 @@ public struct FSRSScheduler: Sendable {
         return min(raw, Self.maximumInterval)
     }
 
+    /// Keeps `interval` at least one day past `shorter`, except where both sit at `maximumInterval`.
+    private func longerInterval(_ interval: Int, than shorter: Int) -> Int {
+        min(Self.maximumInterval, max(interval, shorter + 1))
+    }
+
     public func nextDifficulty(_ difficulty: Double, rating: FsrsRating) -> Double {
         let delta = -weights[6] * Double(rating.rawValue - 3)
         let next = difficulty + linearDamping(delta, oldDifficulty: difficulty)
@@ -214,15 +219,15 @@ public struct FSRSScheduler: Sendable {
         switch rating {
         case .again:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(60)
+            next.dueAt = now.addingTimeInterval(10 * 60)
             next.state = .learning
         case .hard:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(5 * 60)
+            next.dueAt = now.addingTimeInterval(60 * 60)
             next.state = .learning
         case .good:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(10 * 60)
+            next.dueAt = now.addingTimeInterval(4 * 60 * 60)
             next.state = .learning
         case .easy:
             let interval = nextInterval(stability: next.stability)
@@ -246,11 +251,11 @@ public struct FSRSScheduler: Sendable {
         switch rating {
         case .again:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(5 * 60)
+            next.dueAt = now.addingTimeInterval(10 * 60)
             next.state = previousState
         case .hard:
             next.scheduledDays = 0
-            next.dueAt = now.addingTimeInterval(10 * 60)
+            next.dueAt = now.addingTimeInterval(2 * 60 * 60)
             next.state = previousState
         case .good:
             let interval = nextInterval(stability: next.stability)
@@ -260,7 +265,7 @@ public struct FSRSScheduler: Sendable {
         case .easy:
             let goodStability = nextShortTermStability(stability: card.stability, rating: .good)
             let goodInterval = nextInterval(stability: goodStability)
-            let easyInterval = max(nextInterval(stability: next.stability), goodInterval + 1)
+            let easyInterval = longerInterval(nextInterval(stability: next.stability), than: goodInterval)
             next.scheduledDays = easyInterval
             next.dueAt = now.addingTimeInterval(TimeInterval(easyInterval) * 86_400)
             next.state = .review
@@ -320,11 +325,11 @@ public struct FSRSScheduler: Sendable {
         var hardInterval = nextInterval(stability: hard.stability)
         var goodInterval = nextInterval(stability: good.stability)
         hardInterval = min(hardInterval, goodInterval)
-        goodInterval = max(goodInterval, hardInterval + 1)
-        let easyInterval = max(nextInterval(stability: easy.stability), goodInterval + 1)
+        goodInterval = longerInterval(goodInterval, than: hardInterval)
+        let easyInterval = longerInterval(nextInterval(stability: easy.stability), than: goodInterval)
 
         again.scheduledDays = 0
-        again.dueAt = now.addingTimeInterval(5 * 60)
+        again.dueAt = now.addingTimeInterval(10 * 60)
         again.state = .relearning
         again.lapses += 1
 

@@ -15,6 +15,7 @@ import com.nuance.app.data.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.time.Instant
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "nuance_settings",
@@ -42,6 +43,8 @@ class SettingsStore(private val context: Context) {
         val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val LAST_SYNC_AT = stringPreferencesKey("last_sync_at")
+        val LAST_DUE_ALERT_AT = stringPreferencesKey("last_due_alert_at")
+        val HAS_REQUESTED_NOTIF_PERMISSION = booleanPreferencesKey("has_requested_notif_permission")
     }
 
     val settings: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -91,5 +94,27 @@ class SettingsStore(private val context: Context) {
 
     suspend fun updateLastSyncAt(timestamp: String) {
         context.settingsDataStore.edit { it[Keys.LAST_SYNC_AT] = timestamp }
+    }
+
+    suspend fun getLastDueAlertAt(): Instant? {
+        val raw = context.settingsDataStore.data.first()[Keys.LAST_DUE_ALERT_AT] ?: return null
+        return runCatching { Instant.parse(raw) }.getOrNull()
+    }
+
+    suspend fun setLastDueAlertAt(instant: Instant?) {
+        context.settingsDataStore.edit { prefs ->
+            if (instant == null) {
+                prefs.remove(Keys.LAST_DUE_ALERT_AT)
+            } else {
+                prefs[Keys.LAST_DUE_ALERT_AT] = instant.toString()
+            }
+        }
+    }
+
+    suspend fun hasRequestedNotificationPermission(): Boolean =
+        context.settingsDataStore.data.first()[Keys.HAS_REQUESTED_NOTIF_PERMISSION] ?: false
+
+    suspend fun markNotificationPermissionRequested() {
+        context.settingsDataStore.edit { it[Keys.HAS_REQUESTED_NOTIF_PERMISSION] = true }
     }
 }

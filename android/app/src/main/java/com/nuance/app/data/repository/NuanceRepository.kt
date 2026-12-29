@@ -37,6 +37,8 @@ import com.nuance.app.data.model.MasteryStage
 import com.nuance.app.data.model.SyncRequest
 import com.nuance.app.data.model.ThemeMode
 import com.nuance.app.data.remote.NuanceApiClient
+import com.nuance.app.worker.DueAlertDecision
+import com.nuance.app.worker.DueNotificationEvaluator
 import com.nuance.app.worker.ReminderScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +85,17 @@ class NuanceRepository(
     private val tokenStore: SecureTokenStore,
     private val audioPlayer: AudioPlayerManager,
     private val onSyncEnqueued: () -> Unit = { ReminderScheduler.enqueueSync(context) },
+    private val onDueScheduleChanged: (
+        enabled: Boolean,
+        nextCheckAt: Instant?,
+        exceedsThreshold: Boolean,
+        replaceExisting: Boolean,
+    ) -> Unit = { enabled, nextCheckAt, exceedsThreshold, replaceExisting ->
+        if (!exceedsThreshold) {
+            ReminderScheduler.cancelDueThresholdNotification(context)
+        }
+        ReminderScheduler.scheduleDueThresholdAt(context, enabled, nextCheckAt, replaceExisting)
+    },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -183,6 +196,7 @@ class NuanceRepository(
         dao.upsertCard(card)
         dao.upsertFsrsState(initialFsrs)
         onSyncEnqueued()
+        refreshDueNotificationSchedule()
         return card
     }
 
@@ -256,6 +270,7 @@ class NuanceRepository(
 
         if (saved.isNotEmpty()) {
             onSyncEnqueued()
+            refreshDueNotificationSchedule()
         }
         return saved
     }
@@ -264,12 +279,14 @@ class NuanceRepository(
         val ts = Instant.now().toString()
         dao.softDeleteCard(cardId, deletedAt = ts, updatedAt = ts)
         onSyncEnqueued()
+        refreshDueNotificationSchedule()
     }
 
     suspend fun restoreCard(cardId: String) {
         val ts = Instant.now().toString()
         dao.restoreCard(cardId, updatedAt = ts)
         onSyncEnqueued()
+        refreshDueNotificationSchedule()
     }
 
     suspend fun generateLearnSession(
@@ -392,6 +409,7 @@ class NuanceRepository(
         )
         dao.insertReviewLog(log)
         onSyncEnqueued()
+        refreshDueNotificationSchedule()
 
         return CommittedReview(
             preReviewState = preReviewState,
@@ -426,6 +444,7 @@ class NuanceRepository(
         dao.upsertFsrsState(FsrsStateEntity.fromRecord(updatedState))
         dao.updateReviewLogRating(committed.logId, newRating)
         onSyncEnqueued()
+        refreshDueNotificationSchedule()
 
         return committed.copy(
             updatedState = updatedState,
@@ -481,7 +500,11 @@ class NuanceRepository(
             apiClient.checkHealth(baseUrl)
         }
 
-    suspend fun syncNow(): Result<SyncSummary> = runCatching {
+    /**
+     * @param refreshDueSchedule pass `false` from the due-threshold worker: refreshing replaces that
+     * worker's own unique work and would cancel it mid-run.
+     */
+    suspend fun syncNow(refreshDueSchedule: Boolean = true): Result<SyncSummary> = runCatching {
         val s = settingsStore.current()
         val token = tokenStore.getToken()
         val since = s.lastSyncAt
@@ -515,6 +538,7 @@ class NuanceRepository(
         }
 
         settingsStore.updateLastSyncAt(response.serverTime)
+        if (refreshDueSchedule) refreshDueNotificationSchedule()
         SyncSummary(
             serverTime = response.serverTime,
             pushedCards = localCards.size,
@@ -533,5 +557,40 @@ class NuanceRepository(
     suspend fun updateReminder(enabled: Boolean, hour: Int, minute: Int) {
         settingsStore.updateReminder(enabled, hour, minute)
         ReminderScheduler.scheduleDaily(context, enabled, hour, minute)
+        ReminderScheduler.schedulePeriodicDueCheck(context, enabled)
+        refreshDueNotificationSchedule()
+    }
+
+    suspend fun evaluateDueAlert(now: Instant = Instant.now()): DueAlertDecision {
+        val zoneId = ZoneId.systemDefault()
+        val startOfDay = now.atZone(zoneId).toLocalDate().atStartOfDay(zoneId).toInstant()
+        return DueNotificationEvaluator.evaluate(
+            cards = dao.getActiveCardsWithFsrs(),
+            reviewedTodayCardIds = dao.getReviewedCardIdsSince(startOfDay.toString()).toSet(),
+            dailyCap = settingsStore.current().dailyCap,
+            now = now,
+            lastAlertAt = settingsStore.getLastDueAlertAt(),
+            zoneId = zoneId,
+        )
+    }
+
+    suspend fun refreshDueNotificationSchedule(replaceExisting: Boolean = true) {
+        val settings = settingsStore.current()
+        val now = Instant.now()
+        val decision = evaluateDueAlert(now)
+        val scheduledTarget = if (decision.shouldNotifyNow) {
+            DueNotificationEvaluator.adjustForQuietHours(
+                target = now.plus(Duration.ofMinutes(15)),
+                zoneId = ZoneId.systemDefault(),
+            )
+        } else {
+            decision.nextCheckAt
+        }
+        onDueScheduleChanged(
+            settings.reminderEnabled,
+            scheduledTarget,
+            decision.breakdown.exceedsThreshold,
+            replaceExisting,
+        )
     }
 }

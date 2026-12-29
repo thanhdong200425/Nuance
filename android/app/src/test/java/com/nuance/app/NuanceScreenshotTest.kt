@@ -517,6 +517,82 @@ class NuanceScreenshotTest {
         }
     }
 
+    @Test
+    fun capture14ReviewWritingTrackDark() = capture(
+        file = "14_review_writing_track_dark.png",
+        darkTheme = true,
+    ) {
+        val frameCard = CardWithFsrs(
+            card = CardEntity(
+                id = "f1",
+                term = "S1, S2, and S3 account for X% of total ...",
+                cardType = "frame",
+                ipa = "",
+                partOfSpeech = "Writing",
+                register = "Học thuật / Writing",
+                registerLevel = 5,
+                nuanceVi = "Dùng khi liệt kê nhiều hạng mục có tỷ lệ bằng nhau trong biểu đồ Task 1.",
+                exampleEn = "Trains, buses, and trams account for 22% of total commuter trips.",
+                exampleVi = "Tàu hỏa, xe buýt và xe điện chiếm 22% tổng số chuyến đi làm.",
+                clozePrompt = "Trains, buses, and trams ______ 22% of total commuter trips.",
+                cueVi = "Nêu ba nhóm có cùng tỷ lệ trong Task 1",
+                tagsJson = """["Writing","Task1"]""",
+                createdAt = now.minus(Duration.ofDays(1)).toString(),
+                updatedAt = now.toString(),
+            ),
+            fsrsState = FsrsStateEntity(
+                cardId = "f1",
+                dueAt = now.minus(Duration.ofHours(1)).toString(),
+                stability = 1.2,
+                difficulty = 6.4,
+                reps = 1,
+                state = 1,
+                lastReviewAt = now.minus(Duration.ofHours(5)).toString(),
+                updatedAt = now.toString(),
+                masteryStage = "passive",
+                stageStreak = 0,
+            ),
+        )
+        val frameItem = LearnExerciseItem(
+            cardId = "f1",
+            exerciseType = LearnExerciseType.FRAME_CLOZE,
+            sentenceEn = "Trains, buses, and trams account for 22% of total commuter trips.",
+            blankedSentenceEn = "Trains, buses, and trams ______ 22% of total commuter trips.",
+            sentenceVi = "Tàu hỏa, xe buýt và xe điện chiếm 22% tổng số chuyến đi làm.",
+            expectedAnswer = "account for",
+            acceptedAnswers = listOf("account for"),
+            contextPromptVi = "Bạn đang mô tả biểu đồ về phương tiện đi làm của người dân thành phố trong bài Task 1. Ba phương tiện công cộng có tỷ lệ bằng nhau, cần nêu gọn và trung lập.",
+            grammarHintVi = "Chủ ngữ số nhiều, chia hiện tại đơn",
+            explanationVi = "'account for' là cụm động từ chuẩn xác và tự nhiên nhất để nêu tỷ trọng.",
+        )
+        PreviewPhoneShell(selectedTab = 1, dueCount = 5) {
+            PreviewReviewScreen(
+                state = ReviewUiState(
+                    mode = ReviewTabMode.WRITING,
+                    dueCount = 3,
+                    vocabDueCount = 2,
+                    writingDueCount = 3,
+                    writingTotalCount = 5,
+                    reviewedToday = 5,
+                    dailyCap = 15,
+                    learn = LearnSessionUiState(
+                        phase = LearnPhase.ACTIVE,
+                        accent = Accent.US,
+                        queue = listOf(
+                            LearnQueueEntry(
+                                card = frameCard,
+                                item = frameItem,
+                                effectiveType = LearnExerciseType.FRAME_CLOZE,
+                            ),
+                        ),
+                        currentIndex = 0,
+                        totalInitialCards = 4,
+                    ),
+                ),
+            )
+        }
+    }
+
     @Composable
     private fun PreviewReviewScreen(state: ReviewUiState) {
         ReviewScreen(

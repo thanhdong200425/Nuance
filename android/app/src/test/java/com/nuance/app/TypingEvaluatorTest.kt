@@ -61,17 +61,25 @@ class TypingEvaluatorTest {
     }
 
     @Test
-    fun autoGradeMapsHintsGrammarRetryAndApplyScores() {
+    fun autoGradeUsesStrictThresholdsForHintsAndApplyScores() {
         assertEquals(
-            FsrsScheduler.RATING_EASY,
+            FsrsScheduler.RATING_GOOD,
             TypingEvaluator.autoGrade(LearnExerciseType.TYPING_CLOZE, isCorrect = true),
+        )
+        assertEquals(
+            FsrsScheduler.RATING_GOOD,
+            TypingEvaluator.autoGrade(LearnExerciseType.LISTEN_TYPE, isCorrect = true),
+        )
+        assertEquals(
+            FsrsScheduler.RATING_GOOD,
+            TypingEvaluator.autoGrade(LearnExerciseType.FRAME_CLOZE, isCorrect = true, hintsUsed = 0),
         )
         assertEquals(
             FsrsScheduler.RATING_HARD,
             TypingEvaluator.autoGrade(LearnExerciseType.TYPING_CLOZE, isCorrect = true, neededGrammarRetry = true),
         )
         assertEquals(
-            FsrsScheduler.RATING_GOOD,
+            FsrsScheduler.RATING_HARD,
             TypingEvaluator.autoGrade(LearnExerciseType.TYPING_CLOZE, isCorrect = true, hintsUsed = 1),
         )
         assertEquals(
@@ -87,8 +95,12 @@ class TypingEvaluatorTest {
             TypingEvaluator.autoGrade(LearnExerciseType.CONTEXTUAL_APPLY, isCorrect = true, applyScore = 8.4),
         )
         assertEquals(
-            FsrsScheduler.RATING_EASY,
+            FsrsScheduler.RATING_GOOD,
             TypingEvaluator.autoGrade(LearnExerciseType.CONTEXTUAL_APPLY, isCorrect = true, applyScore = 9.2),
+        )
+        assertEquals(
+            FsrsScheduler.RATING_EASY,
+            TypingEvaluator.autoGrade(LearnExerciseType.CONTEXTUAL_APPLY, isCorrect = true, applyScore = 9.6),
         )
         assertEquals(
             FsrsScheduler.RATING_GOOD,
@@ -116,10 +128,6 @@ class TypingEvaluatorTest {
                 applyScore = null,
                 aiRecommendedRating = FsrsScheduler.RATING_HARD,
             ),
-        )
-        assertEquals(
-            FsrsScheduler.RATING_EASY,
-            TypingEvaluator.autoGrade(LearnExerciseType.FRAME_CLOZE, isCorrect = true, hintsUsed = 0),
         )
         assertEquals(
             FsrsScheduler.RATING_HARD,

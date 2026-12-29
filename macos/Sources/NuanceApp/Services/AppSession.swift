@@ -182,6 +182,7 @@ final class AppSession {
     private var isCommittingLearnOutcome = false
     private var learnSessionGeneration = 0
     private var learnLoadTask: Task<Void, Never>?
+    private var backgroundReminderTask: Task<Void, Never>?
     private var autoLearnAttemptedForCurrentVisit = false
 
     var context: ModelContext { container.mainContext }
@@ -231,6 +232,16 @@ final class AppSession {
         refreshReviewQueue()
         await refreshReminder()
         await syncIfPossible()
+        if backgroundReminderTask == nil {
+            backgroundReminderTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30 * 60))
+                    guard !Task.isCancelled, let self else { break }
+                    await self.syncIfPossible()
+                    await self.refreshReminder()
+                }
+            }
+        }
     }
 
     func performLookup(query: String? = nil) async {
@@ -424,6 +435,7 @@ final class AppSession {
     }
 
     func setReviewMode(_ mode: ReviewPracticeMode) {
+        if reviewMode == mode { return }
         audio.stop()
         let previousTrackIsWriting = reviewMode.isWritingTrack
         let nextTrackIsWriting = mode.isWritingTrack
@@ -1318,11 +1330,50 @@ final class AppSession {
     }
 
     func refreshReminder() async {
+        let now = Date.now
+        let cards = (try? context.fetch(FetchDescriptor<CardEntity>())) ?? []
+        let states = (try? context.fetch(FetchDescriptor<FsrsStateEntity>())) ?? []
+        let stateByID = Dictionary(
+            states.map { ($0.cardId, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let notificationCards = cards.compactMap { card -> DueNotificationCard? in
+            guard let state = stateByID[card.id] else { return nil }
+            return DueNotificationCard(
+                id: card.id,
+                cardType: card.kind,
+                dueAt: state.dueAt,
+                state: FsrsCardState(rawValue: state.state) ?? .new,
+                deletedAt: card.deletedAt
+            )
+        }
+        let startOfToday = Calendar.current.startOfDay(for: now)
+        let todayLogs = (try? context.fetch(
+            FetchDescriptor<ReviewLogEntity>(predicate: #Predicate { $0.reviewedAt >= startOfToday })
+        )) ?? []
+        let queueLogs = todayLogs.map { ReviewQueueLog(cardId: $0.cardId, reviewedAt: $0.reviewedAt) }
+        let decision = DueNotificationEvaluator.evaluate(
+            cards: notificationCards,
+            logs: queueLogs,
+            dailyCap: settings.dailyCardCap,
+            now: now,
+            lastAlertAt: NotificationService.resolveLastDueAlertAt(now: now)
+        )
         await NotificationService.scheduleDailyReminder(
             enabled: settings.reminderEnabled,
             hour: settings.reminderHour,
             minute: settings.reminderMinute,
-            dueCount: totalDueBadgeCount
+            breakdown: decision.breakdown,
+            dailyCap: settings.dailyCardCap
+        )
+        await NotificationService.scheduleDueThresholdReminder(
+            enabled: settings.reminderEnabled,
+            decision: decision,
+            cards: notificationCards,
+            logs: queueLogs,
+            dailyCap: settings.dailyCardCap,
+            now: now,
+            isAppActive: NSApp.isActive
         )
     }
 

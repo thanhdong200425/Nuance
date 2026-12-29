@@ -63,6 +63,9 @@ interface NuanceDao {
     @Query("SELECT DISTINCT card_id FROM review_logs WHERE reviewed_at >= :sinceIso")
     fun observeReviewedCardIdsSince(sinceIso: String): Flow<List<String>>
 
+    @Query("SELECT DISTINCT card_id FROM review_logs WHERE reviewed_at >= :sinceIso")
+    suspend fun getReviewedCardIdsSince(sinceIso: String): List<String>
+
     @Query("SELECT COUNT(*) FROM review_logs WHERE reviewed_at >= :sinceIso")
     suspend fun getReviewCountSince(sinceIso: String): Int
 

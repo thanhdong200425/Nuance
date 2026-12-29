@@ -10,14 +10,18 @@ import com.nuance.app.data.audio.AudioPlayerManager
 import com.nuance.app.data.local.CardEntity
 import com.nuance.app.data.local.FsrsStateEntity
 import com.nuance.app.data.local.NuanceDatabase
+import com.nuance.app.data.local.ReviewLogEntity
 import com.nuance.app.data.local.SecureTokenStore
 import com.nuance.app.data.local.SettingsStore
 import com.nuance.app.data.model.Accent
+import com.nuance.app.data.model.CardType
 import com.nuance.app.data.model.LearnExerciseType
 import com.nuance.app.data.remote.NuanceApiClient
 import com.nuance.app.data.repository.NuanceRepository
 import com.nuance.app.ui.LearnPhase
 import com.nuance.app.ui.NuanceViewModel
+import com.nuance.app.ui.ReviewTabMode
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +56,7 @@ class LearnModeBehaviorTest {
     private lateinit var tokenStore: SecureTokenStore
     private lateinit var fakeResponseJson: String
     private lateinit var collectorScope: CoroutineScope
+    private val learnSessionRequests = AtomicInteger(0)
 
     @Before
     fun setUp() {
@@ -62,6 +67,7 @@ class LearnModeBehaviorTest {
         settingsStore = SettingsStore(context)
         tokenStore = SecureTokenStore(context)
         collectorScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        learnSessionRequests.set(0)
         fakeResponseJson = """{"sessionId":"s-1","accent":"us","items":[],"createdAt":"2026-12-27T00:00:00Z"}"""
     }
 
@@ -75,6 +81,7 @@ class LearnModeBehaviorTest {
         val interceptor = Interceptor { chain ->
             val request = chain.request()
             if (request.url.encodedPath == "/v1/learn/session") {
+                learnSessionRequests.incrementAndGet()
                 Response.Builder()
                     .request(request)
                     .protocol(Protocol.HTTP_1_1)
@@ -110,15 +117,22 @@ class LearnModeBehaviorTest {
         }
     }
 
-    private fun seedCard(id: String, term: String, stage: String = "passive", streak: Int = 0) {
+    private fun seedCard(
+        id: String,
+        term: String,
+        stage: String = "passive",
+        streak: Int = 0,
+        cardType: CardType = CardType.VOCAB,
+    ) {
         val now = Instant.now()
         runBlocking {
             db.nuanceDao().upsertCard(
                 CardEntity(
                     id = id,
                     term = term,
-                    ipa = "/test/",
-                    partOfSpeech = "phrasal verb",
+                    cardType = cardType.apiValue,
+                    ipa = if (cardType == CardType.FRAME) "" else "/test/",
+                    partOfSpeech = if (cardType == CardType.FRAME) "Writing" else "phrasal verb",
                     register = "Công việc / Tự nhiên",
                     registerLevel = 4,
                     nuanceVi = "Dời lịch sang sau.",
@@ -341,6 +355,78 @@ class LearnModeBehaviorTest {
             assertEquals(LearnExerciseType.GUIDED_CLOZE, queue[0].effectiveType)
             assertEquals(LearnExerciseType.LISTEN_TYPE, queue[1].effectiveType)
         }
+    }
+
+    @Test
+    fun switchingToWritingStartsEvenWhenVocabHitsDailyCapAndReselectIsNoOp() {
+        val now = Instant.now()
+        runBlocking {
+            settingsStore.updateApiBaseUrl("https://example.invalid")
+            settingsStore.updatePreferredAccent(Accent.US)
+            settingsStore.updateDailyCap(5)
+            tokenStore.saveToken("test-token")
+            for (i in 1..5) {
+                seedCard(id = "v$i", term = "vocab-$i", cardType = CardType.VOCAB)
+                db.nuanceDao().insertReviewLog(
+                    ReviewLogEntity(
+                        id = "log-v$i",
+                        cardId = "v$i",
+                        mode = "cloze",
+                        exerciseType = "typing_cloze",
+                        rating = 3,
+                        reviewedAt = now.toString(),
+                        synced = true,
+                    ),
+                )
+            }
+            seedCard(id = "f1", term = "S1, S2 account for X%.", cardType = CardType.FRAME)
+        }
+
+        fakeResponseJson = """
+            {
+              "sessionId": "sess-writing-after-cap",
+              "accent": "us",
+              "items": [
+                {
+                  "cardId": "f1",
+                  "exerciseType": "frame_cloze",
+                  "sentenceEn": "Cars and buses account for 40% of trips.",
+                  "blankedSentenceEn": "Cars and buses ______ 40% of trips.",
+                  "sentenceVi": "Ô tô và xe buýt chiếm 40% số chuyến.",
+                  "expectedAnswer": "account for",
+                  "acceptedAnswers": ["account for"],
+                  "contextPromptVi": "Mô tả tỷ lệ phương tiện",
+                  "grammarHintVi": "Chủ ngữ số nhiều",
+                  "explanationVi": "Dùng chuẩn trong Task 1.",
+                  "options": null,
+                  "correctOptionId": null,
+                  "audioText": null,
+                  "audioUrl": null
+                }
+              ],
+              "createdAt": "2026-12-28T00:00:00Z"
+            }
+        """.trimIndent()
+
+        val vm = buildViewModel(initialTab = 1)
+        waitForCondition(label = "writing due count ready") {
+            vm.reviewState.value.writingDueCount == 1 && vm.dueCount.value == 1
+        }
+        assertEquals(0, vm.reviewState.value.vocabDueCount)
+        assertEquals(0, learnSessionRequests.get())
+
+        vm.setReviewMode(ReviewTabMode.WRITING)
+        waitForCondition(label = "writing learn session active") {
+            vm.reviewState.value.learn.phase == LearnPhase.ACTIVE
+        }
+        assertEquals(1, learnSessionRequests.get())
+        assertEquals(LearnExerciseType.FRAME_CLOZE, vm.reviewState.value.learn.currentEntry?.effectiveType)
+
+        // Tapping the already-active Writing track should be a no-op.
+        vm.setReviewMode(ReviewTabMode.WRITING)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(LearnPhase.ACTIVE, vm.reviewState.value.learn.phase)
+        assertEquals(1, learnSessionRequests.get())
     }
 
     private fun waitForCondition(

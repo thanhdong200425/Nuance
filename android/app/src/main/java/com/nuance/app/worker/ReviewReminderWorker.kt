@@ -38,17 +38,16 @@ class ReviewReminderWorker(
                     .toInstant()
                     .toString()
 
-                val allCards = container.dao.getActiveCardsWithFsrs()
-                val dueCount = allCards.count { item ->
-                    val dueAt = item.fsrsState?.dueAt ?: return@count true
-                    runCatching { !Instant.parse(dueAt).isAfter(now) }.getOrDefault(true)
-                }
-                val reviewedToday = container.dao.getReviewCountSince(startOfDay)
-                val remainingQuota = (settings.dailyCap - reviewedToday).coerceAtLeast(0)
+                val breakdown = DueNotificationEvaluator.countDue(
+                    cards = container.dao.getActiveCardsWithFsrs(),
+                    reviewedTodayCardIds = container.dao.getReviewedCardIdsSince(startOfDay).toSet(),
+                    dailyCap = settings.dailyCap,
+                    now = now,
+                )
 
-                if (dueCount > 0 && remainingQuota > 0 && canPostNotifications()) {
+                if (breakdown.totalDue > 0 && canPostNotifications()) {
                     postGentleNotification(
-                        dueCount = dueCount.coerceAtMost(remainingQuota),
+                        breakdown = breakdown,
                         dailyCap = settings.dailyCap,
                     )
                 }
@@ -75,7 +74,7 @@ class ReviewReminderWorker(
             NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()
         }
 
-    private fun postGentleNotification(dueCount: Int, dailyCap: Int) {
+    private fun postGentleNotification(breakdown: DueBreakdown, dailyCap: Int) {
         val channelId = "nuance_daily_review"
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
@@ -83,13 +82,15 @@ class ReviewReminderWorker(
             "Nhắc ôn tập hàng ngày",
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Một thông báo nhẹ nhàng mỗi ngày khi còn thẻ từ vựng đến hạn."
+            description = "Một thông báo nhẹ nhàng mỗi ngày khi còn thẻ từ vựng hoặc Writing đến hạn."
         }
         manager.createNotificationChannel(channel)
 
+        val openWriting = breakdown.vocabDue == 0 && breakdown.writingDue > 0
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(MainActivity.EXTRA_OPEN_TAB, 1)
+            putExtra(MainActivity.EXTRA_OPEN_WRITING, openWriting)
         }
         val pendingIntent = PendingIntent.getActivity(
             applicationContext,
@@ -101,7 +102,13 @@ class ReviewReminderWorker(
         val notification = NotificationCompat.Builder(applicationContext, channelId)
             .setSmallIcon(R.drawable.ic_nuance_notif)
             .setContentTitle("Nuance · Ôn nhẹ hôm nay")
-            .setContentText("Có $dueCount thẻ đến hạn (tối đa $dailyCap thẻ/ngày) — dành 3 phút ôn nhẹ nhàng nhé.")
+            .setContentText(
+                DueNotificationEvaluator.formatDailyBody(
+                    breakdown = breakdown,
+                    displayCount = breakdown.totalDue,
+                    dailyCap = dailyCap,
+                ),
+            )
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
